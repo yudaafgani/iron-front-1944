@@ -502,3 +502,60 @@ body {
     min-height: 240px;
   }
 }
+
+/* WC3 HQ Modals & City Tabs */
+.hq-modal-card {
+  max-width: 640px;
+  width: 92vw;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 16px;
+}
+
+.hq-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-olive);
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+.hq-modal-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hq-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border-olive);
+  border-radius: 4px;
+}
+
+.hq-row-info {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.stack-toggle {
+  display: flex;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.section-sub {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.78rem;
+  color: var(--accent-brass);
+  letter-spacing: 0.06em;
+  margin: 8px 0 4px;
+}

@@ -3,11 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Iron Front 1944 — 2D WW2 Grand Tactical Strategy</title>
-    <meta
-      name="description"
-      content="Complex 2D World War II hexagonal grand tactical strategy game featuring supply lines, fog of war, combined arms combat, doctrines, and historical scenarios."
-    />
+    <title>Iron Front: World Conqueror — 2D WW2 Grand Strategy</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -20,24 +16,26 @@
       <!-- Top Command Bar -->
       <header class="top-bar">
         <div class="brand-group">
-          <h1 class="brand-title">IRON FRONT 1944</h1>
-          <select id="scenario-select" class="tactical-select" title="Select Historical Operation"></select>
+          <h1 class="brand-title">WORLD CONQUEROR: 1939-45</h1>
+          <select id="scenario-select" class="tactical-select" title="Conquest Year"></select>
+          <select id="nation-select" class="tactical-select" title="Playable Nation"></select>
         </div>
 
         <div class="status-pills">
-          <div class="stat-pill" id="turn-pill">TURN 1 / 20</div>
+          <div class="stat-pill" id="turn-pill">TURN 1 / 45</div>
           <div class="stat-pill" id="weather-pill">☀ CLEAR</div>
-          <div class="stat-pill vp-pill" id="vp-pill">VP: 1 / 5</div>
         </div>
 
         <div class="resource-bar" id="resource-bar"></div>
 
         <div class="top-actions">
-          <button id="btn-supply" class="tactical-btn" title="Toggle Supply Network Overlay (S)">Supply [S]</button>
-          <button id="btn-fow" class="tactical-btn active" title="Toggle Fog of War (F)">FoW [F]</button>
-          <button id="btn-mute" class="tactical-btn" title="Toggle Audio">Audio</button>
-          <button id="btn-save" class="tactical-btn" title="Save to Browser">Save</button>
-          <button id="btn-load" class="tactical-btn" title="Load Saved Game">Load</button>
+          <button id="btn-tech" class="tactical-btn">⚛ Tech</button>
+          <button id="btn-generals" class="tactical-btn">★ Generals</button>
+          <button id="btn-diplomacy" class="tactical-btn">Diplomacy</button>
+          <button id="btn-fow" class="tactical-btn">FoW [F]</button>
+          <button id="btn-mute" class="tactical-btn">Audio</button>
+          <button id="btn-save" class="tactical-btn">Save</button>
+          <button id="btn-load" class="tactical-btn">Load</button>
           <button id="btn-end-turn" class="tactical-btn primary-btn">END TURN</button>
         </div>
       </header>
@@ -47,15 +45,10 @@
         <!-- Left Tactical Panel -->
         <aside class="side-panel left-panel">
           <section class="panel-block" id="unit-inspector">
-            <div class="panel-header">TACTICAL INSPECTOR</div>
+            <div class="panel-header">COMMAND &amp; CITY INSPECTOR</div>
             <div id="inspector-content" class="panel-body muted-text">
-              Select a unit or sector on the map to inspect terrain, supply, and combat capabilities.
+              Tap a unit or city on the map to command forces, build facilities, or launch air strikes.
             </div>
-          </section>
-
-          <section class="panel-block" id="doctrine-panel">
-            <div class="panel-header">COMMAND DOCTRINES</div>
-            <div id="doctrine-list" class="doctrine-list"></div>
           </section>
         </aside>
 
@@ -63,9 +56,9 @@
         <section class="map-viewport">
           <canvas id="game-canvas"></canvas>
           <div id="combat-tooltip" class="combat-tooltip hidden"></div>
-          <div id="doctrine-banner" class="doctrine-banner hidden">
-            <span id="doctrine-banner-text">Select target hex...</span>
-            <button id="btn-cancel-doctrine" class="tactical-btn small-btn">Cancel</button>
+          <div id="air-banner" class="doctrine-banner hidden">
+            <span id="air-banner-text">Select target hex in blue radius...</span>
+            <button id="btn-cancel-air" class="tactical-btn small-btn">Cancel</button>
           </div>
           <div class="map-controls">
             <button id="btn-zoom-in" class="tactical-btn small-btn">+</button>
@@ -84,19 +77,30 @@
           </section>
 
           <section class="panel-block log-block">
-            <div class="panel-header">INTELLIGENCE &amp; COMBAT LOG</div>
+            <div class="panel-header">WAR LOG</div>
             <div id="combat-log" class="combat-log"></div>
           </section>
         </aside>
       </main>
 
+      <!-- Tech / Generals / Diplomacy Modal -->
+      <div id="hq-modal" class="modal-overlay hidden">
+        <div class="modal-card hq-modal-card">
+          <div class="hq-modal-header">
+            <h2 id="hq-modal-title">HQ</h2>
+            <button id="btn-close-hq" class="tactical-btn small-btn">Close</button>
+          </div>
+          <div id="hq-modal-body" class="hq-modal-body"></div>
+        </div>
+      </div>
+
       <!-- Victory / Defeat Modal -->
       <div id="victory-modal" class="modal-overlay hidden">
         <div class="modal-card">
-          <h2 id="modal-title">OPERATION COMPLETE</h2>
+          <h2 id="modal-title">CONQUEST COMPLETE</h2>
           <p id="modal-reason"></p>
           <div class="modal-actions">
-            <button id="btn-restart" class="tactical-btn primary-btn">Restart Operation</button>
+            <button id="btn-restart" class="tactical-btn primary-btn">New Conquest</button>
           </div>
         </div>
       </div>

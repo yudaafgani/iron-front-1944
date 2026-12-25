@@ -1,7 +1,6 @@
 import { TERRAIN_DATA } from '../data/terrain';
-import { getVeterancyLevel } from '../engine/combat';
 import { GameEngine } from '../engine/gameEngine';
-import { HEX_SIZE, hexKey, hexToPixel, pixelToHex } from '../engine/hexMath';
+import { getTile, HEX_SIZE, hexDistance, hexKey, hexToPixel, pixelToHex } from '../engine/hexMath';
 import { isHexVisibleToPlayer } from '../engine/supplyAndFog';
 import type { HexCoord, HexTile, Unit, UnitType } from '../types/game';
 
@@ -23,9 +22,9 @@ export class CanvasRenderer {
   private minimap: HTMLCanvasElement | null = null;
   private engine: GameEngine;
 
-  public camX = 40;
-  public camY = 30;
-  public zoom = 1.0;
+  public camX = 20;
+  public camY = 20;
+  public zoom = 0.85;
   public hoverHex: HexCoord | null = null;
 
   private effects: FloatingEffect[] = [];
@@ -63,7 +62,7 @@ export class CanvasRenderer {
       text: event.text,
       color: event.color || '#ffffff',
       age: 0,
-      maxAge: event.type === 'tracer' ? 20 : 48,
+      maxAge: event.type === 'tracer' ? 18 : 44,
     });
   }
 
@@ -77,19 +76,16 @@ export class CanvasRenderer {
   public centerOnMap() {
     const mapW = Math.sqrt(3) * HEX_SIZE * (this.engine.state.width + 0.5);
     const mapH = 1.5 * HEX_SIZE * this.engine.state.height + HEX_SIZE;
-    this.camX = Math.max(20, (this.canvas.width - mapW * this.zoom) / 2);
-    this.camY = Math.max(20, (this.canvas.height - mapH * this.zoom) / 2);
+    this.camX = Math.max(10, (this.canvas.width - mapW * this.zoom) / 2);
+    this.camY = Math.max(10, (this.canvas.height - mapH * this.zoom) / 2);
   }
 
   public render() {
     const ctx = this.ctx;
     const state = this.engine.state;
-    const W = this.canvas.width;
-    const H = this.canvas.height;
-
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#181b18';
-    ctx.fillRect(0, 0, W, H);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.fillStyle = '#121614';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
     ctx.save();
     ctx.translate(this.camX, this.camY);
@@ -98,105 +94,99 @@ export class CanvasRenderer {
     const reachable = this.engine.getReachableForSelected();
     const attackables = this.engine.getAttackablesForSelected();
     const attackSet = new Set(attackables.map((c) => hexKey(c.q, c.r)));
+    const airMission = state.activeAirMission;
 
-    // 1. Draw Hex Tiles
+    // 1. Hex Tiles & Nation Territory Tint
     for (const tile of state.tiles) {
       const { x, y } = hexToPixel(tile.q, tile.r, HEX_SIZE);
-      const explored =
-        !state.enableFogOfWar ||
-        (state.playerFaction === 'allies' ? tile.exploredAllies : tile.exploredAxis);
+      const explored = !state.enableFogOfWar || tile.exploredByPlayer;
       const visible = isHexVisibleToPlayer(state, tile);
 
       this.drawHexTile(ctx, tile, x, y, explored, visible);
 
-      // Supply overlay
-      if (state.showSupplyOverlay && explored && tile.terrain !== 'sea') {
-        const sup = state.playerFaction === 'allies' ? tile.supplyAllies : tile.supplyAxis;
-        ctx.save();
-        this.traceHex(ctx, x, y, HEX_SIZE - 1);
-        if (sup === 'supplied') ctx.fillStyle = 'rgba(76, 175, 80, 0.28)';
-        else if (sup === 'low') ctx.fillStyle = 'rgba(255, 193, 7, 0.30)';
-        else ctx.fillStyle = 'rgba(244, 67, 54, 0.32)';
-        ctx.fill();
-        ctx.restore();
+      // Air Mission range highlight
+      if (airMission) {
+        const d = hexDistance({ q: airMission.sourceCityQ, r: airMission.sourceCityR }, tile);
+        if (d <= airMission.range) {
+          ctx.save();
+          this.traceHex(ctx, x, y, HEX_SIZE - 2);
+          ctx.fillStyle = 'rgba(79, 195, 247, 0.16)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(79, 195, 247, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
-      // Reachable highlight
       const rKey = hexKey(tile.q, tile.r);
-      if (reachable.has(rKey) && (tile.q !== this.engine.getSelectedUnit()?.q || tile.r !== this.engine.getSelectedUnit()?.r)) {
+      if (
+        reachable.has(rKey) &&
+        (tile.q !== this.engine.getSelectedUnit()?.q || tile.r !== this.engine.getSelectedUnit()?.r)
+      ) {
         ctx.save();
         this.traceHex(ctx, x, y, HEX_SIZE - 3);
-        ctx.fillStyle = 'rgba(77, 208, 225, 0.20)';
+        ctx.fillStyle = 'rgba(77, 208, 225, 0.22)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(77, 208, 225, 0.75)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(77, 208, 225, 0.85)';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         ctx.restore();
       }
 
-      // Attackable highlight
       if (attackSet.has(rKey)) {
         ctx.save();
         this.traceHex(ctx, x, y, HEX_SIZE - 3);
-        ctx.fillStyle = 'rgba(239, 83, 80, 0.26)';
+        ctx.fillStyle = 'rgba(239, 83, 80, 0.28)';
         ctx.fill();
         ctx.strokeStyle = '#ff5252';
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
         ctx.restore();
       }
 
-      // Selected Hex
       if (state.selectedHex && state.selectedHex.q === tile.q && state.selectedHex.r === tile.r) {
         ctx.save();
         this.traceHex(ctx, x, y, HEX_SIZE - 2);
         ctx.strokeStyle = '#ffd54f';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.8;
         ctx.stroke();
         ctx.restore();
       } else if (this.hoverHex && this.hoverHex.q === tile.q && this.hoverHex.r === tile.r) {
         ctx.save();
         this.traceHex(ctx, x, y, HEX_SIZE - 2);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // 2. Draw Units
+    // 2. Draw Cities (above territory, below units)
+    for (const tile of state.tiles) {
+      if (!tile.city) continue;
+      if (state.enableFogOfWar && !tile.exploredByPlayer) continue;
+      const { x, y } = hexToPixel(tile.q, tile.r, HEX_SIZE);
+      this.drawCity(ctx, tile, x, y);
+    }
+
+    // 3. Draw Units
     for (const unit of state.units) {
       if (unit.hp <= 0) continue;
-      if (unit.faction !== state.playerFaction && !isHexVisibleToPlayer(state, unit)) {
-        continue;
-      }
+      if (!isHexVisibleToPlayer(state, unit)) continue;
       const { x, y } = hexToPixel(unit.q, unit.r, HEX_SIZE);
-      const isSelected = state.selectedUnitId === unit.id;
-      this.drawUnit(ctx, unit, x, y, isSelected);
+      this.drawUnit(ctx, unit, x, y, state.selectedUnitId === unit.id);
     }
 
-    // 3. Draw Weather tint
-    if (state.weather === 'rain') {
-      ctx.fillStyle = 'rgba(30, 50, 75, 0.14)';
-      ctx.fillRect(-1000, -1000, 5000, 5000);
-    } else if (state.weather === 'fog') {
-      ctx.fillStyle = 'rgba(200, 210, 215, 0.12)';
-      ctx.fillRect(-1000, -1000, 5000, 5000);
-    } else if (state.weather === 'frost') {
-      ctx.fillStyle = 'rgba(180, 220, 255, 0.10)';
-      ctx.fillRect(-1000, -1000, 5000, 5000);
-    }
-
-    // 4. Draw Visual Effects
+    // 4. Visual Effects
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const fx = this.effects[i];
       fx.age++;
       const t = fx.age / fx.maxAge;
-
       if (fx.type === 'tracer' && fx.fromX !== undefined && fx.fromY !== undefined) {
         ctx.save();
-        ctx.strokeStyle = `rgba(255, 220, 120, ${1 - t})`;
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = `rgba(255, 224, 130, ${1 - t})`;
+        ctx.lineWidth = 2.8;
         ctx.beginPath();
         ctx.moveTo(fx.fromX, fx.fromY);
         ctx.lineTo(fx.x, fx.y);
@@ -204,29 +194,24 @@ export class CanvasRenderer {
         ctx.restore();
       } else if (fx.type === 'explosion') {
         ctx.save();
-        const radius = 8 + t * 24;
-        ctx.fillStyle = `rgba(255, 110, 40, ${(1 - t) * 0.7})`;
+        ctx.fillStyle = `rgba(255, 100, 35, ${(1 - t) * 0.75})`;
         ctx.beginPath();
-        ctx.arc(fx.x, fx.y, radius, 0, Math.PI * 2);
+        ctx.arc(fx.x, fx.y, 7 + t * 22, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
-
       if (fx.text) {
         ctx.save();
-        ctx.font = 'bold 14px "JetBrains Mono", monospace';
+        ctx.font = 'bold 12px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#000';
-        ctx.fillText(fx.text, fx.x + 1, fx.y - 18 - t * 24 + 1);
+        ctx.fillText(fx.text, fx.x + 1, fx.y - 16 - t * 22 + 1);
         ctx.fillStyle = fx.color;
-        ctx.globalAlpha = 1 - t * 0.8;
-        ctx.fillText(fx.text, fx.x, fx.y - 18 - t * 24);
+        ctx.globalAlpha = 1 - t * 0.75;
+        ctx.fillText(fx.text, fx.x, fx.y - 16 - t * 22);
         ctx.restore();
       }
-
-      if (fx.age >= fx.maxAge) {
-        this.effects.splice(i, 1);
-      }
+      if (fx.age >= fx.maxAge) this.effects.splice(i, 1);
     }
 
     ctx.restore();
@@ -256,11 +241,20 @@ export class CanvasRenderer {
     const info = TERRAIN_DATA[tile.terrain];
     ctx.save();
     this.traceHex(ctx, cx, cy, HEX_SIZE);
-    ctx.fillStyle = explored ? info.color : '#1b1f1b';
+    ctx.fillStyle = explored ? info.color : '#1a1e1a';
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-    ctx.lineWidth = 1;
+    // Nation territory tint
+    if (explored && tile.nation && tile.terrain !== 'sea') {
+      const n = this.engine.state.nations[tile.nation];
+      if (n) {
+        ctx.fillStyle = n.color;
+        ctx.fill();
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    ctx.lineWidth = 0.8;
     ctx.stroke();
 
     if (!explored) {
@@ -271,169 +265,191 @@ export class CanvasRenderer {
     // Terrain details
     if (tile.terrain === 'forest') {
       ctx.fillStyle = info.accentColor;
-      const offsets = [[-10, -8], [10, -6], [0, 8], [-8, 6], [9, 7]];
-      for (const [ox, oy] of offsets) {
+      [[-8, -6], [8, -5], [0, 7]].forEach(([ox, oy]) => {
         ctx.beginPath();
-        ctx.arc(cx + ox, cy + oy, 6, 0, Math.PI * 2);
+        ctx.arc(cx + ox, cy + oy, 5, 0, Math.PI * 2);
         ctx.fill();
-      }
+      });
     } else if (tile.terrain === 'hills') {
       ctx.strokeStyle = info.accentColor;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(cx, cy + 8, 16, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.arc(cx, cy + 7, 13, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
+    } else if (tile.terrain === 'sea' || tile.terrain === 'river') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(cx, cy + 12, 10, Math.PI * 1.15, Math.PI * 1.85);
-      ctx.stroke();
-    } else if (tile.terrain === 'road') {
-      ctx.strokeStyle = info.accentColor;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(cx - 18, cy);
-      ctx.lineTo(cx + 18, cy);
-      ctx.stroke();
-    } else if (tile.terrain === 'river' || tile.terrain === 'sea') {
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - 14, cy - 4);
-      ctx.quadraticCurveTo(cx - 4, cy - 8, cx + 4, cy - 4);
-      ctx.quadraticCurveTo(cx + 10, cy, cx + 16, cy - 4);
+      ctx.moveTo(cx - 10, cy);
+      ctx.quadraticCurveTo(cx, cy - 4, cx + 10, cy);
       ctx.stroke();
     } else if (tile.terrain === 'bridge') {
       ctx.fillStyle = info.accentColor;
-      ctx.fillRect(cx - 16, cy - 6, 32, 12);
-      ctx.strokeStyle = '#3e2723';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(cx - 16, cy - 6, 32, 12);
-    } else if (tile.terrain === 'urban') {
-      ctx.fillStyle = info.accentColor;
-      ctx.fillRect(cx - 14, cy - 12, 10, 10);
-      ctx.fillRect(cx + 2, cy - 10, 12, 12);
-      ctx.fillRect(cx - 10, cy + 2, 12, 10);
-      ctx.fillRect(cx + 4, cy + 4, 9, 8);
+      ctx.fillRect(cx - 14, cy - 5, 28, 10);
     }
 
-    // Ownership border / VP star
-    if (tile.isVictoryPoint || tile.isSupplyHub) {
-      const flagColor =
-        tile.owner === 'allies' ? '#4fc3f7' : tile.owner === 'axis' ? '#ef5350' : '#cfd8dc';
-      ctx.fillStyle = flagColor;
-      ctx.beginPath();
-      ctx.arc(cx, cy - 22, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      if (tile.isVictoryPoint) {
-        ctx.fillStyle = '#ffd54f';
-        ctx.font = 'bold 10px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('★', cx, cy - 18.5);
-      }
-    }
-
-    if (tile.name) {
-      ctx.fillStyle = 'rgba(255,255,255,0.82)';
-      ctx.font = '600 9px "Inter", sans-serif';
+    if (tile.isOilField) {
+      ctx.fillStyle = '#212121';
+      ctx.fillRect(cx - 5, cy - 6, 10, 12);
+      ctx.fillStyle = '#ffd54f';
+      ctx.font = 'bold 9px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(tile.name, cx, cy + 27);
+      ctx.fillText('⛽', cx, cy + 3);
     }
 
-    // Fog of war shroud (explored but not currently visible)
+    // Crisp nation border edges
+    if (tile.nation && tile.terrain !== 'sea') {
+      const n = this.engine.state.nations[tile.nation];
+      const dirs = (tile.r & 1) === 0
+        ? [[1, 0], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
+        : [[1, 0], [1, -1], [0, -1], [-1, 0], [0, 1], [1, 1]];
+      // Map neighbor index to hex edge vertices
+      const edgeVerts = [
+        [0, 1], [5, 0], [4, 5], [3, 4], [2, 3], [1, 2],
+      ];
+      ctx.strokeStyle = n.borderColor;
+      ctx.lineWidth = 2;
+      dirs.forEach(([dq, dr], idx) => {
+        const nt = getTile(this.engine.state, tile.q + dq, tile.r + dr);
+        if (!nt || nt.nation !== tile.nation) {
+          const [v1, v2] = edgeVerts[idx];
+          const a1 = (Math.PI / 180) * (60 * v1 - 30);
+          const a2 = (Math.PI / 180) * (60 * v2 - 30);
+          ctx.beginPath();
+          ctx.moveTo(cx + (HEX_SIZE - 1) * Math.cos(a1), cy + (HEX_SIZE - 1) * Math.sin(a1));
+          ctx.lineTo(cx + (HEX_SIZE - 1) * Math.cos(a2), cy + (HEX_SIZE - 1) * Math.sin(a2));
+          ctx.stroke();
+        }
+      });
+    }
+
     if (!visible) {
       this.traceHex(ctx, cx, cy, HEX_SIZE);
-      ctx.fillStyle = 'rgba(12, 15, 14, 0.52)';
+      ctx.fillStyle = 'rgba(10, 12, 10, 0.48)';
       ctx.fill();
     }
 
     ctx.restore();
   }
 
-  private drawUnit(
-    ctx: CanvasRenderingContext2D,
-    unit: Unit,
-    cx: number,
-    cy: number,
-    isSelected: boolean
-  ) {
+  private drawCity(ctx: CanvasRenderingContext2D, tile: HexTile, cx: number, cy: number) {
+    const c = tile.city!;
+    const nation = tile.nation ? this.engine.state.nations[tile.nation] : null;
+
     ctx.save();
-    const w = 34;
-    const h = 26;
+    // City Base
+    ctx.fillStyle = '#373530';
+    ctx.fillRect(cx - 14, cy - 10, 28, 18);
+    ctx.strokeStyle = nation ? nation.borderColor : '#aaa';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cx - 14, cy - 10, 28, 18);
+
+    // Buildings
+    ctx.fillStyle = '#757068';
+    ctx.fillRect(cx - 11, cy - 7, 7, 12);
+    ctx.fillRect(cx - 2, cy - 11, 7, 16);
+    ctx.fillRect(cx + 6, cy - 5, 6, 10);
+
+    // Capital Star or Airport badge
+    if (c.isCapital) {
+      ctx.fillStyle = '#ffd54f';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★', cx - 12, cy - 13);
+    }
+    if (c.hasAirport) {
+      ctx.fillStyle = '#81d4fa';
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('✈', cx + 11, cy - 13);
+    }
+
+    // City HP Bar
+    const hpRatio = Math.max(0, c.hp / c.maxHp);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(cx - 14, cy + 10, 28, 3);
+    ctx.fillStyle = hpRatio > 0.5 ? '#ffd54f' : '#ff5252';
+    ctx.fillRect(cx - 14, cy + 10, 28 * hpRatio, 3);
+
+    // City Nameplate
+    ctx.font = '600 9px "Inter", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#000';
+    ctx.fillText(c.name, cx + 1, cy + 23);
+    ctx.fillStyle = '#f5f5f0';
+    ctx.fillText(c.name, cx, cy + 22);
+
+    ctx.restore();
+  }
+
+  private drawUnit(ctx: CanvasRenderingContext2D, unit: Unit, cx: number, cy: number, isSelected: boolean) {
+    const nation = this.engine.state.nations[unit.nation];
+    const gen = unit.generalId ? this.engine.state.generals[unit.generalId] : null;
+
+    ctx.save();
+    const w = 32;
+    const h = 24;
     const x = cx - w / 2;
     const y = cy - h / 2 - 2;
 
-    // Drop shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(x + 2, y + 3, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x + 2, y + 2, w, h);
 
-    // Counter background
-    const bg = unit.faction === 'allies' ? '#4a6b48' : '#5b4343';
-    const border = isSelected
-      ? '#ffd54f'
-      : unit.faction === 'allies'
-      ? '#9ccc65'
-      : '#ef5350';
-
-    ctx.fillStyle = bg;
+    ctx.fillStyle = nation.faction === 'axis' ? '#4a3d3d' : '#3d4f40';
     ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = border;
+
+    ctx.strokeStyle = isSelected ? '#ffd54f' : nation.borderColor;
     ctx.lineWidth = isSelected ? 2.5 : 1.5;
     ctx.strokeRect(x, y, w, h);
 
-    // Unit Silhouette / NATO Icon
+    // Unit symbol
     ctx.strokeStyle = '#f5f5f0';
     ctx.fillStyle = '#f5f5f0';
-    ctx.lineWidth = 1.6;
-    this.drawUnitSymbol(ctx, unit.type, cx, cy - 3);
+    ctx.lineWidth = 1.5;
+    if (unit.isEmbarked) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy);
+      ctx.lineTo(cx + 10, cy);
+      ctx.lineTo(cx + 6, cy + 5);
+      ctx.lineTo(cx - 6, cy + 5);
+      ctx.closePath();
+      ctx.stroke();
+    } else {
+      this.drawUnitSymbol(ctx, unit.type, cx, cy - 2);
+    }
 
     // HP Bar
     const hpRatio = Math.max(0, unit.hp / unit.maxHp);
     ctx.fillStyle = '#111';
-    ctx.fillRect(x, y + h + 2, w, 4);
+    ctx.fillRect(x, y + h + 1, w, 4);
     ctx.fillStyle = hpRatio > 0.5 ? '#66bb6a' : hpRatio > 0.25 ? '#ffa726' : '#ef5350';
-    ctx.fillRect(x, y + h + 2, w * hpRatio, 4);
+    ctx.fillRect(x, y + h + 1, w * hpRatio, 4);
 
-    // Veterancy stars
-    const vet = getVeterancyLevel(unit.xp);
-    if (vet > 0) {
+    // Stack indicator (1x/2x/3x)
+    if (unit.stackSize > 1) {
       ctx.fillStyle = '#ffd54f';
-      ctx.font = '8px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText('★'.repeat(vet), x + 1, y + 8);
-    }
-
-    // Entrenched shield indicator
-    if (unit.entrenched > 0) {
-      ctx.fillStyle = '#81c784';
-      ctx.font = 'bold 9px monospace';
+      ctx.font = 'bold 8px monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`E${unit.entrenched}`, x + w - 1, y + 8);
+      ctx.fillText(`${unit.stackSize}x`, x + w - 2, y + 8);
     }
 
-    // Supply warning badge
-    if (unit.supplyStatus === 'cut_off') {
-      ctx.fillStyle = '#ff5252';
+    // General Star Badge
+    if (gen) {
+      ctx.fillStyle = '#ffd54f';
       ctx.beginPath();
-      ctx.arc(x + w - 2, y + h - 2, 4, 0, Math.PI * 2);
+      ctx.arc(x + 4, y + 4, 4.5, 0, Math.PI * 2);
       ctx.fill();
-    } else if (unit.supplyStatus === 'low') {
-      ctx.fillStyle = '#ffb74d';
-      ctx.beginPath();
-      ctx.arc(x + w - 2, y + h - 2, 4, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 7px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★', x + 4, y + 6.5);
     }
 
-    // Action ready dot (for player units)
-    if (
-      unit.faction === this.engine.state.playerFaction &&
-      (unit.moveLeft > 0 || !unit.hasAttacked)
-    ) {
+    // Ready action dot
+    if (unit.nation === this.engine.state.playerNation && (unit.moveLeft > 0 || !unit.hasAttacked)) {
       ctx.fillStyle = '#4fc3f7';
       ctx.beginPath();
-      ctx.arc(x + 3, y + h - 3, 2.5, 0, Math.PI * 2);
+      ctx.arc(x + w - 3, y + h - 3, 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -442,69 +458,60 @@ export class CanvasRenderer {
 
   private drawUnitSymbol(ctx: CanvasRenderingContext2D, type: UnitType, cx: number, cy: number) {
     ctx.beginPath();
-    if (type === 'infantry') {
-      // Crossed X
+    if (type === 'infantry' || type === 'commando') {
       ctx.moveTo(cx - 8, cy - 5);
       ctx.lineTo(cx + 8, cy + 5);
       ctx.moveTo(cx + 8, cy - 5);
       ctx.lineTo(cx - 8, cy + 5);
       ctx.stroke();
-    } else if (type === 'engineer') {
-      ctx.moveTo(cx - 8, cy + 4);
-      ctx.lineTo(cx - 8, cy - 4);
-      ctx.lineTo(cx + 8, cy - 4);
-      ctx.lineTo(cx + 8, cy + 4);
-      ctx.moveTo(cx, cy - 4);
-      ctx.lineTo(cx, cy + 4);
-      ctx.stroke();
-    } else if (type === 'paratrooper') {
-      ctx.arc(cx, cy - 2, 6, Math.PI, 0);
-      ctx.moveTo(cx - 6, cy - 2);
-      ctx.lineTo(cx, cy + 6);
-      ctx.lineTo(cx + 6, cy - 2);
-      ctx.stroke();
-    } else if (type === 'recon') {
-      ctx.moveTo(cx - 9, cy + 5);
-      ctx.lineTo(cx + 9, cy - 5);
+    } else if (type === 'motorized_inf') {
+      ctx.moveTo(cx - 8, cy - 5);
+      ctx.lineTo(cx + 8, cy + 5);
+      ctx.moveTo(cx + 8, cy - 5);
+      ctx.lineTo(cx - 8, cy + 5);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(cx - 4, cy + 3, 2.5, 0, Math.PI * 2);
-      ctx.arc(cx + 4, cy + 3, 2.5, 0, Math.PI * 2);
+      ctx.arc(cx - 5, cy + 6, 2, 0, Math.PI * 2);
+      ctx.arc(cx + 5, cy + 6, 2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (type === 'armored_car') {
+      ctx.rect(cx - 8, cy - 4, 16, 7);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx - 5, cy + 5, 2, 0, Math.PI * 2);
+      ctx.arc(cx + 5, cy + 5, 2, 0, Math.PI * 2);
       ctx.stroke();
     } else if (type === 'medium_tank' || type === 'heavy_tank') {
-      // Tank oval + turret + barrel
-      const rw = type === 'heavy_tank' ? 11 : 9;
-      ctx.ellipse(cx, cy + 1, rw, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy + 1, type === 'heavy_tank' ? 10 : 8, 4.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(cx, cy - 1);
       ctx.lineTo(cx + 12, cy - 1);
       ctx.stroke();
-      if (type === 'heavy_tank') {
-        ctx.fillRect(cx - 4, cy - 3, 8, 4);
-      }
-    } else if (type === 'artillery') {
-      ctx.arc(cx, cy + 1, 4, 0, Math.PI * 2);
+    } else if (type === 'field_artillery') {
+      ctx.arc(cx, cy + 1, 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
       ctx.moveTo(cx - 8, cy + 5);
       ctx.lineTo(cx + 8, cy - 5);
       ctx.stroke();
-    } else if (type === 'anti_tank') {
-      ctx.moveTo(cx - 8, cy + 5);
-      ctx.lineTo(cx, cy - 6);
-      ctx.lineTo(cx + 8, cy + 5);
+    } else if (type === 'rocket_artillery') {
+      ctx.moveTo(cx - 8, cy + 4);
+      ctx.lineTo(cx + 6, cy - 5);
+      ctx.moveTo(cx - 5, cy + 6);
+      ctx.lineTo(cx + 9, cy - 3);
       ctx.stroke();
-    } else if (type === 'anti_air') {
-      ctx.arc(cx, cy + 4, 6, Math.PI, 0);
-      ctx.moveTo(cx - 3, cy - 2);
-      ctx.lineTo(cx - 3, cy - 7);
-      ctx.moveTo(cx + 3, cy - 2);
-      ctx.lineTo(cx + 3, cy - 7);
-      ctx.stroke();
-    } else if (type === 'supply_truck') {
-      ctx.rect(cx - 8, cy - 4, 12, 8);
-      ctx.rect(cx + 4, cy - 1, 5, 5);
+    } else {
+      // Naval warship silhouette
+      ctx.moveTo(cx - 11, cy + 2);
+      ctx.lineTo(cx + 11, cy + 2);
+      ctx.lineTo(cx + 8, cy + 6);
+      ctx.lineTo(cx - 8, cy + 6);
+      ctx.closePath();
+      ctx.moveTo(cx - 4, cy + 2);
+      ctx.lineTo(cx - 4, cy - 4);
+      ctx.lineTo(cx + 4, cy - 4);
+      ctx.lineTo(cx + 4, cy + 2);
       ctx.stroke();
     }
   }
@@ -524,23 +531,16 @@ export class CanvasRenderer {
     mctx.fillRect(0, 0, mw, mh);
 
     for (const tile of state.tiles) {
-      const explored =
-        !state.enableFogOfWar ||
-        (state.playerFaction === 'allies' ? tile.exploredAllies : tile.exploredAxis);
-      mctx.fillStyle = explored ? TERRAIN_DATA[tile.terrain].color : '#1b1f1b';
+      mctx.fillStyle = TERRAIN_DATA[tile.terrain].color;
       mctx.fillRect(tile.q * cw, tile.r * ch, cw + 0.5, ch + 0.5);
-      if (tile.isVictoryPoint && explored) {
-        mctx.fillStyle =
-          tile.owner === 'allies' ? '#4fc3f7' : tile.owner === 'axis' ? '#ef5350' : '#ffd54f';
-        mctx.fillRect(tile.q * cw, tile.r * ch, Math.max(3, cw), Math.max(3, ch));
+      if (tile.nation && tile.terrain !== 'sea') {
+        mctx.fillStyle = state.nations[tile.nation].color;
+        mctx.fillRect(tile.q * cw, tile.r * ch, cw + 0.5, ch + 0.5);
       }
-    }
-
-    for (const u of state.units) {
-      if (u.hp <= 0) continue;
-      if (u.faction !== state.playerFaction && !isHexVisibleToPlayer(state, u)) continue;
-      mctx.fillStyle = u.faction === 'allies' ? '#9ccc65' : '#ff5252';
-      mctx.fillRect(u.q * cw + 1, u.r * ch + 1, Math.max(3, cw - 1), Math.max(3, ch - 1));
+      if (tile.city) {
+        mctx.fillStyle = tile.city.isCapital ? '#ffd54f' : '#ffffff';
+        mctx.fillRect(tile.q * cw, tile.r * ch, Math.max(2.5, cw), Math.max(2.5, ch));
+      }
     }
   }
 }

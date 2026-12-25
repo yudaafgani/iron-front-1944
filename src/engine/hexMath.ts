@@ -1,10 +1,9 @@
 import { TERRAIN_DATA } from '../data/terrain';
 import { UNIT_TEMPLATES } from '../data/units';
-import type { Faction, GameState, HexCoord, HexTile, Unit } from '../types/game';
+import type { GameState, HexCoord, HexTile, NationId, Unit } from '../types/game';
 
-export const HEX_SIZE = 38;
+export const HEX_SIZE = 34;
 
-/** Convert odd-r offset (q, r) to cube (x, y, z) */
 export function offsetToCube(q: number, r: number): { x: number; y: number; z: number } {
   const x = q - ((r - (r & 1)) >> 1);
   const z = r;
@@ -60,7 +59,6 @@ export function pixelToHex(px: number, py: number, size: number = HEX_SIZE): Hex
   const y = py - size;
   const qf = ((Math.sqrt(3) / 3) * x - (1 / 3) * y) / size;
   const rf = ((2 / 3) * y) / size;
-  // Cube round
   const xf = qf;
   const zf = rf;
   const yf = -xf - zf;
@@ -73,18 +71,12 @@ export function pixelToHex(px: number, py: number, size: number = HEX_SIZE): Hex
   const yDiff = Math.abs(ry - yf);
   const zDiff = Math.abs(rz - zf);
 
-  if (xDiff > yDiff && xDiff > zDiff) {
-    rx = -ry - rz;
-  } else if (yDiff > zDiff) {
-    ry = -rx - rz;
-  } else {
-    rz = -rx - ry;
-  }
+  if (xDiff > yDiff && xDiff > zDiff) rx = -ry - rz;
+  else if (yDiff > zDiff) ry = -rx - rz;
+  else rz = -rx - ry;
 
-  // Cube to odd-r
   const col = rx + ((rz - (rz & 1)) >> 1);
-  const row = rz;
-  return { q: col, r: row };
+  return { q: col, r: rz };
 }
 
 export function getTile(state: GameState, q: number, r: number): HexTile | undefined {
@@ -96,40 +88,29 @@ export function getUnitAt(state: GameState, q: number, r: number): Unit | undefi
   return state.units.find((u) => u.q === q && u.r === r && u.hp > 0);
 }
 
-export function isAdjacentToEnemy(state: GameState, q: number, r: number, faction: Faction): boolean {
+export function areEnemies(state: GameState, a: NationId, b: NationId): boolean {
+  const fa = state.nations[a]?.faction;
+  const fb = state.nations[b]?.faction;
+  if (!fa || !fb || fa === 'neutral' || fb === 'neutral') return false;
+  return fa !== fb;
+}
+
+export function isAdjacentToEnemy(state: GameState, q: number, r: number, nation: NationId): boolean {
   const neighbors = getNeighbors(q, r, state.width, state.height);
   return neighbors.some((n) => {
     const u = getUnitAt(state, n.q, n.r);
-    return u && u.faction !== faction;
+    return u && areEnemies(state, nation, u.nation);
   });
 }
 
 export function getMoveCost(state: GameState, unit: Unit, toTile: HexTile): number {
   const tpl = UNIT_TEMPLATES[unit.type];
-  let cost = TERRAIN_DATA[toTile.terrain].moveCost[tpl.movementClass];
+  const cost = TERRAIN_DATA[toTile.terrain].moveCost[tpl.movementClass];
   if (cost >= 99) return 99;
-
-  // Weather penalties
-  if (state.weather === 'rain') {
-    if (toTile.terrain === 'plains' || toTile.terrain === 'mud' || toTile.terrain === 'hills') {
-      cost *= tpl.movementClass === 'wheeled' ? 1.5 : 1.25;
-    }
-  } else if (state.weather === 'frost') {
-    if (toTile.terrain === 'mud') {
-      cost = 1.5; // Frozen mud is easier to cross!
-    }
-  }
-
-  // Low fuel penalty
-  if (tpl.maxFuel > 0 && unit.fuel <= 0) {
-    return 99;
+  if (state.weather === 'rain' && (toTile.terrain === 'plains' || toTile.terrain === 'mud')) {
+    return cost * 1.25;
   }
   return cost;
-}
-
-export interface ReachableMap {
-  costs: Map<string, number>;
-  parents: Map<string, string>;
 }
 
 export function hexKey(q: number, r: number): string {
@@ -141,23 +122,15 @@ export function parseHexKey(key: string): HexCoord {
   return { q, r };
 }
 
-/**
- * Computes all reachable hexes for a unit using Dijkstra with Zone of Control (ZOC).
- */
-export function computeReachableHexes(state: GameState, unit: Unit): ReachableMap {
+export function computeReachableHexes(state: GameState, unit: Unit): Map<string, number> {
   const costs = new Map<string, number>();
-  const parents = new Map<string, string>();
   const startKey = hexKey(unit.q, unit.r);
   costs.set(startKey, 0);
+  if (unit.moveLeft <= 0) return costs;
 
-  if (unit.moveLeft <= 0) {
-    return { costs, parents };
-  }
-
-  const tpl = UNIT_TEMPLATES[unit.type];
-  if (tpl.maxFuel > 0 && unit.fuel <= 0) {
-    return { costs, parents };
-  }
+  // General March stars bonus
+  const gen = unit.generalId ? state.generals[unit.generalId] : null;
+  const effectiveMove = unit.moveLeft + (gen ? Math.floor(gen.marchStars / 3) : 0);
 
   const queue: { q: number; r: number; cost: number }[] = [{ q: unit.q, r: unit.r, cost: 0 }];
 
@@ -165,14 +138,12 @@ export function computeReachableHexes(state: GameState, unit: Unit): ReachableMa
     queue.sort((a, b) => a.cost - b.cost);
     const curr = queue.shift()!;
     const currKey = hexKey(curr.q, curr.r);
-
     if (curr.cost > (costs.get(currKey) ?? Infinity)) continue;
 
-    // If we entered an enemy ZOC (and it's not our starting hex), we cannot move further from it
-    const inEnemyZoc =
+    const inZoc =
       (curr.q !== unit.q || curr.r !== unit.r) &&
-      isAdjacentToEnemy(state, curr.q, curr.r, unit.faction);
-    if (inEnemyZoc) continue;
+      isAdjacentToEnemy(state, curr.q, curr.r, unit.nation);
+    if (inZoc) continue;
 
     const neighbors = getNeighbors(curr.q, curr.r, state.width, state.height);
     for (const n of neighbors) {
@@ -180,38 +151,64 @@ export function computeReachableHexes(state: GameState, unit: Unit): ReachableMa
       if (!tile) continue;
 
       const occupant = getUnitAt(state, n.q, n.r);
-      if (occupant) continue; // Cannot move onto occupied hex
+      if (occupant) continue;
+
+      // Cannot move onto an enemy city that still has HP > 0
+      if (tile.city && tile.city.hp > 0 && tile.nation && areEnemies(state, unit.nation, tile.nation)) {
+        continue;
+      }
 
       const stepCost = getMoveCost(state, unit, tile);
       if (stepCost >= 99) continue;
 
       const newCost = curr.cost + stepCost;
-      if (newCost > unit.moveLeft + 0.001) continue;
+      if (newCost > effectiveMove + 0.01) continue;
 
       const nKey = hexKey(n.q, n.r);
       if (newCost < (costs.get(nKey) ?? Infinity)) {
         costs.set(nKey, newCost);
-        parents.set(nKey, currKey);
         queue.push({ q: n.q, r: n.r, cost: newCost });
       }
     }
   }
 
-  return { costs, parents };
+  return costs;
 }
 
 export function getAttackableHexes(state: GameState, unit: Unit): HexCoord[] {
-  if (unit.hasAttacked || unit.ammo <= 0) return [];
+  if (unit.hasAttacked) return [];
   const tpl = UNIT_TEMPLATES[unit.type];
   if (tpl.attackRange === 0) return [];
 
   const targets: HexCoord[] = [];
+  const seen = new Set<string>();
+
+  // 1. Enemy units in range
   for (const enemy of state.units) {
-    if (enemy.faction === unit.faction || enemy.hp <= 0) continue;
+    if (enemy.hp <= 0 || !areEnemies(state, unit.nation, enemy.nation)) continue;
     const dist = hexDistance(unit, enemy);
     if (dist >= tpl.minRange && dist <= tpl.attackRange) {
-      targets.push({ q: enemy.q, r: enemy.r });
+      const k = hexKey(enemy.q, enemy.r);
+      if (!seen.has(k)) {
+        seen.add(k);
+        targets.push({ q: enemy.q, r: enemy.r });
+      }
     }
   }
+
+  // 2. Enemy cities with HP > 0 in range (even if empty!)
+  for (const tile of state.tiles) {
+    if (!tile.city || tile.city.hp <= 0 || !tile.nation) continue;
+    if (!areEnemies(state, unit.nation, tile.nation)) continue;
+    const dist = hexDistance(unit, tile);
+    if (dist >= tpl.minRange && dist <= tpl.attackRange) {
+      const k = hexKey(tile.q, tile.r);
+      if (!seen.has(k)) {
+        seen.add(k);
+        targets.push({ q: tile.q, r: tile.r });
+      }
+    }
+  }
+
   return targets;
 }

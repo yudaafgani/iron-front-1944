@@ -1,191 +1,131 @@
 import { TERRAIN_DATA } from '../data/terrain';
 import { UNIT_TEMPLATES } from '../data/units';
-import type { CombatModifiers, CombatPreview, GameState, HexCoord, Unit } from '../types/game';
-import { getNeighbors, getTile, getUnitAt, hexDistance } from './hexMath';
+import type { CombatPreview, GameState, HexCoord, Unit } from '../types/game';
+import { areEnemies, getNeighbors, getTile, getUnitAt, hexDistance } from './hexMath';
 
 export interface CombatResult {
   attackerLoss: number;
   defenderLoss: number;
-  defenderMoraleLoss: number;
-  defenderRetreatedTo: HexCoord | null;
+  cityDamage: number;
+  splashHits: { q: number; r: number; dmg: number }[];
   defenderDestroyed: boolean;
   attackerDestroyed: boolean;
-  overrun: boolean;
-}
-
-export function getVeterancyLevel(xp: number): number {
-  if (xp >= 220) return 3;
-  if (xp >= 120) return 2;
-  if (xp >= 50) return 1;
-  return 0;
 }
 
 export function calculateCombatPreview(
   state: GameState,
   attacker: Unit,
-  defender: Unit
+  targetCoord: HexCoord
 ): CombatPreview {
   const atkTpl = UNIT_TEMPLATES[attacker.type];
-  const defTpl = UNIT_TEMPLATES[defender.type];
-  const defTile = getTile(state, defender.q, defender.r);
-  const atkTile = getTile(state, attacker.q, attacker.r);
-  const dist = hexDistance(attacker, defender);
+  const atkNation = state.nations[attacker.nation];
+  const defender = getUnitAt(state, targetCoord.q, targetCoord.r) || null;
+  const targetTile = getTile(state, targetCoord.q, targetCoord.r);
+  const dist = hexDistance(attacker, targetCoord);
 
   const summaryNotes: string[] = [];
 
-  // Base attack power depending on whether defender is armored
-  let baseAttack = defTpl.isArmored ? atkTpl.hardAttack : atkTpl.softAttack;
+  // Tech bonus
+  const techLvl = atkNation.techLevels[atkTpl.category] || 1;
+  let attackMult = 1 + (techLvl - 1) * 0.1;
 
-  // Armor vs Penetration
-  let armorRatio = 1.0;
-  if (defTpl.isArmored) {
-    if (atkTpl.penetration >= defTpl.armor) {
-      armorRatio = 1.0 + Math.min(0.25, (atkTpl.penetration - defTpl.armor) * 0.01);
-    } else {
-      armorRatio = Math.max(0.35, atkTpl.penetration / Math.max(1, defTpl.armor));
-      summaryNotes.push(`Heavy Armor deflects fire (${Math.round(armorRatio * 100)}% pen)`);
+  // General stars & skills
+  const gen = attacker.generalId ? state.generals[attacker.generalId] : null;
+  if (gen) {
+    let stars = 0;
+    if (atkTpl.category === 'infantry') stars = gen.infantryStars;
+    else if (atkTpl.category === 'armor') stars = gen.armorStars;
+    else if (atkTpl.category === 'artillery') stars = gen.artilleryStars;
+    else if (atkTpl.category === 'naval') stars = gen.navalStars;
+
+    attackMult += stars * 0.08;
+    summaryNotes.push(`Gen. ${gen.name} (+${stars * 8}%)`);
+
+    if (gen.skill === 'panzer_leader' && atkTpl.category === 'armor') {
+      attackMult += 0.25;
+      summaryNotes.push(`Panzer Leader +25%`);
+    } else if (gen.skill === 'artillery_barrage' && atkTpl.category === 'artillery') {
+      attackMult += 0.25;
+      summaryNotes.push(`Artillery Barrage +25%`);
+    } else if (gen.skill === 'infantry_leader' && atkTpl.category === 'infantry') {
+      attackMult += 0.25;
+      summaryNotes.push(`Infantry Leader +25%`);
+    } else if (gen.skill === 'tide_of_iron' && attacker.hp > attacker.maxHp * 0.5) {
+      attackMult += 0.2;
+      summaryNotes.push(`Tide of Iron +20%`);
     }
   }
 
-  // Attacker HP & Morale scaling
-  const atkStrengthFactor = 0.4 + 0.6 * (attacker.hp / attacker.maxHp);
-  const atkMoraleFactor = attacker.suppressed ? 0.65 : 0.8 + 0.25 * (attacker.morale / attacker.maxMorale);
-
-  // Veterancy
-  const atkVet = getVeterancyLevel(attacker.xp);
-  const defVet = getVeterancyLevel(defender.xp);
-  const veterancyBonus = atkVet * 0.08;
-  if (atkVet > 0) summaryNotes.push(`Veterancy +${atkVet * 8}%`);
-
-  // Combined Arms & Flanking (check friendly units adjacent to defender)
-  const neighbors = getNeighbors(defender.q, defender.r, state.width, state.height);
-  const adjacentFriendlies: Unit[] = [];
-  const distinctTypes = new Set<string>([attacker.type]);
-
-  for (const n of neighbors) {
-    const u = getUnitAt(state, n.q, n.r);
-    if (u && u.faction === attacker.faction && u.id !== attacker.id) {
-      adjacentFriendlies.push(u);
-      distinctTypes.add(u.type);
-    }
+  // Embarked penalty
+  if (attacker.isEmbarked) {
+    attackMult *= 0.55;
+    summaryNotes.push(`Embarked Penalty -45%`);
   }
 
-  const flankingBonus = Math.min(0.36, adjacentFriendlies.length * 0.12);
-  if (flankingBonus > 0) {
-    summaryNotes.push(`Flanking +${Math.round(flankingBonus * 100)}%`);
-  }
+  // Strength scaling
+  const strengthScale = 0.45 + 0.55 * (attacker.hp / attacker.maxHp);
+  attackMult *= strengthScale;
 
-  const combinedArmsBonus = Math.min(0.3, (distinctTypes.size - 1) * 0.15);
-  if (combinedArmsBonus > 0) {
-    summaryNotes.push(`Combined Arms +${Math.round(combinedArmsBonus * 100)}%`);
-  }
-
-  // Terrain & Fortification Defense
-  let terrainDefense = defTile ? TERRAIN_DATA[defTile.terrain].defenseBonus : 0;
-  if (defTile && defTile.fortification > 0) {
-    terrainDefense += defTile.fortification * 15;
-  }
-  const entrenchBonus = defender.entrenched * 15;
-  if (terrainDefense > 0) summaryNotes.push(`Terrain Def +${terrainDefense}%`);
-  if (entrenchBonus > 0) summaryNotes.push(`Entrenched +${entrenchBonus}%`);
-
-  // Engineer bonus vs entrenched/urban
-  let engineerBonus = 0;
-  if (attacker.type === 'engineer' && (defender.entrenched > 0 || defTile?.terrain === 'urban')) {
-    engineerBonus = 0.3;
-    summaryNotes.push(`Engineer Assault +30%`);
-  }
-
-  // Supply penalty
-  let supplyPenalty = 0;
-  if (attacker.supplyStatus === 'low') supplyPenalty += 0.15;
-  if (attacker.supplyStatus === 'cut_off') {
-    supplyPenalty += 0.35;
-    summaryNotes.push(`Attacker Cut Off -35%`);
-  }
-
-  let defSupplyPenalty = 0;
-  if (defender.supplyStatus === 'cut_off') {
-    defSupplyPenalty = 0.25;
-    summaryNotes.push(`Defender Encircled (+25% dmg)`);
-  }
-
-  // Weather modifier
-  let weatherModifier = 1.0;
-  if (state.weather === 'rain' && attacker.type === 'artillery') {
-    weatherModifier = 0.85;
-  } else if (state.weather === 'fog' && dist > 1) {
-    weatherModifier = 0.8;
-  }
-
-  // Total Attack Damage Calculation
-  const totalAttackMult =
-    (1 + flankingBonus + combinedArmsBonus + veterancyBonus + engineerBonus + defSupplyPenalty - supplyPenalty) *
-    atkStrengthFactor *
-    atkMoraleFactor *
-    armorRatio *
-    weatherModifier;
-
-  const effectiveDefense = Math.max(
-    0.35,
-    1 + (terrainDefense + entrenchBonus + defVet * 6) / 100 - (attacker.type === 'artillery' ? 0.25 : 0)
-  );
-
-  const rawDefenderLoss = (baseAttack * totalAttackMult * 0.72) / effectiveDefense;
-  const expectedDefenderLoss = Math.max(4, Math.min(defender.hp, Math.round(rawDefenderLoss)));
-
-  // Morale loss
-  const moraleMult = attacker.type === 'artillery' ? 1.65 : 1.0;
-  const expectedDefenderMoraleLoss = Math.min(
-    defender.morale,
-    Math.round((expectedDefenderLoss * 0.8 + 8) * moraleMult)
-  );
-
-  // Counter-fire calculation
-  const isCounterFireBlocked =
-    dist > 1 ||
-    defTpl.attackRange < dist ||
-    defender.ammo <= 0 ||
-    defender.suppressed ||
-    expectedDefenderLoss >= defender.hp;
-
+  let expectedDefenderLoss = 0;
+  let expectedCityDamage = 0;
   let expectedAttackerLoss = 0;
-  if (!isCounterFireBlocked) {
-    const defStrengthFactor = 0.35 + 0.65 * ((defender.hp - expectedDefenderLoss * 0.4) / defender.maxHp);
-    let counterAttack = atkTpl.isArmored ? defTpl.hardAttack : defTpl.softAttack;
-    if (defender.type === 'anti_tank' && atkTpl.isArmored) {
-      counterAttack *= 1.25;
-      summaryNotes.push(`AT Ambush Counter-fire!`);
-    }
-    const atkTerrainDef = atkTile ? TERRAIN_DATA[atkTile.terrain].defenseBonus : 0;
-    const atkEffectiveDef = Math.max(0.5, 1 + atkTerrainDef / 100 + (atkTpl.isArmored ? 0.2 : 0));
-    const rawCounter = (counterAttack * defStrengthFactor * 0.48) / atkEffectiveDef;
-    expectedAttackerLoss = Math.max(2, Math.min(attacker.hp, Math.round(rawCounter)));
-  } else if (dist > 1) {
-    summaryNotes.push(`Indirect Fire (No Counter-fire)`);
+  let isCounterFireBlocked = dist > 1 || atkTpl.category === 'artillery';
+
+  if (gen && gen.skill === 'blitzkrieg') {
+    summaryNotes.push(`Blitzkrieg (50% no counter)`);
   }
 
-  const modifiers: CombatModifiers = {
-    terrainDefense,
-    entrenchBonus,
-    combinedArmsBonus,
-    flankingBonus,
-    supplyPenalty,
-    moraleModifier: atkMoraleFactor,
-    armorRatio,
-    weatherModifier,
-    veterancyBonus,
-    isCounterFireBlocked,
-  };
+  if (defender) {
+    const defTpl = UNIT_TEMPLATES[defender.type];
+    let baseAtk = defTpl.isArmored ? atkTpl.hardAttack : atkTpl.softAttack;
+    if (defender.isEmbarked) {
+      baseAtk *= 1.5;
+      summaryNotes.push(`Target Embarked (+50% dmg)`);
+    }
+
+    let armorRatio = 1.0;
+    if (defTpl.isArmored && !defender.isEmbarked) {
+      if (atkTpl.penetration < defTpl.armor) {
+        armorRatio = Math.max(0.4, atkTpl.penetration / Math.max(1, defTpl.armor));
+      }
+    }
+
+    const terrainDef = targetTile ? TERRAIN_DATA[targetTile.terrain].defenseBonus : 0;
+    const defMult = Math.max(0.5, 1 + terrainDef / 100);
+    expectedDefenderLoss = Math.max(6, Math.round((baseAtk * attackMult * armorRatio * 0.78) / defMult));
+    expectedDefenderLoss = Math.min(defender.hp, expectedDefenderLoss);
+
+    // City also takes collateral siege damage
+    if (targetTile?.city && targetTile.city.hp > 0) {
+      expectedCityDamage = Math.round(expectedDefenderLoss * 0.45);
+    }
+
+    // Counter-attack
+    if (!isCounterFireBlocked && defTpl.attackRange >= dist && expectedDefenderLoss < defender.hp) {
+      const defStrength = 0.4 + 0.6 * ((defender.hp - expectedDefenderLoss * 0.35) / defender.maxHp);
+      const counterBase = atkTpl.isArmored ? defTpl.hardAttack : defTpl.softAttack;
+      expectedAttackerLoss = Math.max(3, Math.round(counterBase * defStrength * 0.42));
+      expectedAttackerLoss = Math.min(attacker.hp, expectedAttackerLoss);
+    }
+  } else if (targetTile?.city && targetTile.city.hp > 0) {
+    // Direct siege on undefended city
+    const baseSiege = atkTpl.category === 'artillery' ? atkTpl.softAttack * 1.35 : atkTpl.softAttack;
+    expectedCityDamage = Math.min(targetTile.city.hp, Math.max(12, Math.round(baseSiege * attackMult * 0.9)));
+    isCounterFireBlocked = dist > 1 || atkTpl.category === 'artillery';
+    if (!isCounterFireBlocked) {
+      expectedAttackerLoss = Math.min(attacker.hp, 6 + targetTile.city.level * 2);
+    }
+    summaryNotes.push(`Sieging ${targetTile.city.name}`);
+  }
 
   return {
     attackerId: attacker.id,
-    defenderId: defender.id,
+    defenderId: defender?.id || null,
+    targetCityName: targetTile?.city?.name,
     expectedAttackerLoss,
     expectedDefenderLoss,
-    expectedDefenderMoraleLoss,
-    canRetreat: defender.morale - expectedDefenderMoraleLoss < 25,
-    modifiers,
+    expectedCityDamage,
+    isCounterFireBlocked,
     summaryNotes,
   };
 }
@@ -193,82 +133,63 @@ export function calculateCombatPreview(
 export function executeCombat(
   state: GameState,
   attacker: Unit,
-  defender: Unit
+  targetCoord: HexCoord
 ): CombatResult {
-  const preview = calculateCombatPreview(state, attacker, defender);
+  const preview = calculateCombatPreview(state, attacker, targetCoord);
+  const atkTpl = UNIT_TEMPLATES[attacker.type];
+  const defender = getUnitAt(state, targetCoord.q, targetCoord.r) || null;
+  const targetTile = getTile(state, targetCoord.q, targetCoord.r);
+  const gen = attacker.generalId ? state.generals[attacker.generalId] : null;
 
-  // Slight tactical variance (+/- 10%)
   const variance = 0.9 + Math.random() * 0.2;
-  const defenderLoss = Math.min(defender.hp, Math.max(3, Math.round(preview.expectedDefenderLoss * variance)));
-  const attackerLoss = preview.modifiers.isCounterFireBlocked
-    ? 0
-    : Math.min(attacker.hp, Math.max(1, Math.round(preview.expectedAttackerLoss * (0.9 + Math.random() * 0.2))));
+  const defenderLoss = defender ? Math.min(defender.hp, Math.round(preview.expectedDefenderLoss * variance)) : 0;
+  const cityDamage =
+    targetTile?.city && targetTile.city.hp > 0
+      ? Math.min(targetTile.city.hp, Math.round(preview.expectedCityDamage * variance))
+      : 0;
 
-  const defenderMoraleLoss = Math.min(defender.morale, preview.expectedDefenderMoraleLoss);
-
-  // Apply ammo & attack state
-  attacker.ammo = Math.max(0, attacker.ammo - 1);
-  attacker.hasAttacked = true;
-  attacker.entrenched = 0; // Attacking breaks entrenchment
-
-  if (!preview.modifiers.isCounterFireBlocked && defender.ammo > 0) {
-    defender.ammo = Math.max(0, defender.ammo - 1);
+  let counterBlocked = preview.isCounterFireBlocked;
+  if (!counterBlocked && gen && gen.skill === 'blitzkrieg' && Math.random() < 0.5) {
+    counterBlocked = true;
   }
+  const attackerLoss = counterBlocked
+    ? 0
+    : Math.min(attacker.hp, Math.round(preview.expectedAttackerLoss * variance));
 
-  defender.hp = Math.max(0, defender.hp - defenderLoss);
-  defender.morale = Math.max(0, defender.morale - defenderMoraleLoss);
+  attacker.hasAttacked = true;
   attacker.hp = Math.max(0, attacker.hp - attackerLoss);
 
-  if (attacker.type === 'artillery' || defenderMoraleLoss >= 25) {
-    defender.suppressed = true;
+  if (defender) {
+    defender.hp = Math.max(0, defender.hp - defenderLoss);
+    defender.xp += 10;
   }
 
-  // XP Gain
-  attacker.xp = Math.min(300, attacker.xp + Math.round(defenderLoss * 0.8 + 10));
-  if (defender.hp > 0) {
-    defender.xp = Math.min(300, defender.xp + Math.round(attackerLoss * 0.6 + 8));
+  if (targetTile?.city && cityDamage > 0) {
+    targetTile.city.hp = Math.max(0, targetTile.city.hp - cityDamage);
   }
 
-  let defenderRetreatedTo: HexCoord | null = null;
-  let overrun = false;
-
-  // Check retreat if defender survived with low morale
-  if (defender.hp > 0 && defender.morale < 25) {
-    const defTpl = UNIT_TEMPLATES[defender.type];
-    const neighbors = getNeighbors(defender.q, defender.r, state.width, state.height);
-    // Prefer hexes further from attacker
-    const candidates = neighbors
-      .filter((n) => {
-        const t = getTile(state, n.q, n.r);
-        if (!t) return false;
-        if (TERRAIN_DATA[t.terrain].moveCost[defTpl.movementClass] >= 99) return false;
-        return !getUnitAt(state, n.q, n.r);
-      })
-      .sort((a, b) => hexDistance(b, attacker) - hexDistance(a, attacker));
-
-    if (candidates.length > 0 && hexDistance(candidates[0], attacker) > hexDistance(defender, attacker)) {
-      defender.q = candidates[0].q;
-      defender.r = candidates[0].r;
-      defender.entrenched = 0;
-      defenderRetreatedTo = candidates[0];
-    } else {
-      // Surrounded / cannot retreat -> Overrun extra damage!
-      const extraDmg = Math.min(defender.hp, Math.round(defender.hp * 0.4));
-      defender.hp = Math.max(0, defender.hp - extraDmg);
-      overrun = true;
+  // Rocket Artillery Splash Damage
+  const splashHits: { q: number; r: number; dmg: number }[] = [];
+  if (atkTpl.splashRadius > 0) {
+    const neighbors = getNeighbors(targetCoord.q, targetCoord.r, state.width, state.height);
+    for (const n of neighbors) {
+      const adjEnemy = getUnitAt(state, n.q, n.r);
+      if (adjEnemy && areEnemies(state, attacker.nation, adjEnemy.nation)) {
+        const splashDmg = Math.max(6, Math.round(defenderLoss * 0.4));
+        adjEnemy.hp = Math.max(0, adjEnemy.hp - splashDmg);
+        splashHits.push({ q: n.q, r: n.r, dmg: splashDmg });
+      }
     }
   }
 
-  const defenderDestroyed = defender.hp <= 0;
-  const attackerDestroyed = attacker.hp <= 0;
+  attacker.xp += 15;
 
   return {
     attackerLoss,
     defenderLoss,
-    defenderMoraleLoss,
-    defenderRetreatedTo,
-    defenderDestroyed,
-    attackerDestroyed,
-    overrun,
+    cityDamage,
+    splashHits,
+    defenderDestroyed: defender ? defender.hp <= 0 : false,
+    attackerDestroyed: attacker.hp <= 0,
   };
 }

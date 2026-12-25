@@ -1,4 +1,14 @@
-export type Faction = 'allies' | 'axis';
+export type Faction = 'allies' | 'axis' | 'neutral';
+
+export type NationId =
+  | 'germany'
+  | 'ussr'
+  | 'uk'
+  | 'usa'
+  | 'france'
+  | 'italy'
+  | 'poland'
+  | 'spain';
 
 export type TerrainType =
   | 'plains'
@@ -8,73 +18,101 @@ export type TerrainType =
   | 'river'
   | 'bridge'
   | 'mud'
-  | 'beach'
+  | 'desert'
   | 'road'
-  | 'sea';
+  | 'sea'
+  | 'port';
 
 export type WeatherType = 'clear' | 'rain' | 'fog' | 'frost';
 
-export type MovementClass = 'foot' | 'wheeled' | 'tracked';
+export type MovementClass = 'foot' | 'wheeled' | 'tracked' | 'naval';
 
 export type UnitType =
   | 'infantry'
-  | 'engineer'
-  | 'paratrooper'
-  | 'recon'
+  | 'motorized_inf'
+  | 'commando'
+  | 'armored_car'
   | 'medium_tank'
   | 'heavy_tank'
-  | 'artillery'
-  | 'anti_tank'
-  | 'anti_air'
-  | 'supply_truck';
+  | 'field_artillery'
+  | 'rocket_artillery'
+  | 'destroyer'
+  | 'cruiser'
+  | 'battleship'
+  | 'carrier';
 
-export type DoctrineType =
-  | 'artillery_barrage'
-  | 'air_recon'
-  | 'tactical_airstrike'
-  | 'emergency_resupply'
-  | 'forced_march';
+export type AirStrikeType = 'fighter' | 'bomber' | 'strategic_bomber' | 'paratroop';
+
+export type TechCategory = 'infantry' | 'armor' | 'artillery' | 'air' | 'naval' | 'economy';
 
 export interface HexCoord {
   q: number;
   r: number;
 }
 
+export interface CityData {
+  name: string;
+  level: number; // 1..4
+  hp: number;
+  maxHp: number;
+  isCapital: boolean;
+  hasFactory: boolean;
+  hasAirport: boolean;
+  hasTechLab: boolean;
+  hasMarket: boolean;
+  aaLevel: number; // 0..2
+}
+
 export interface HexTile {
   q: number;
   r: number;
   terrain: TerrainType;
-  owner: Faction | null;
-  isVictoryPoint: boolean;
-  isSupplyHub: boolean;
-  isFactory: boolean;
-  name?: string;
+  nation: NationId | null;
+  city?: CityData;
+  isOilField?: boolean;
   elevation: number;
-  /** Dynamic supply status for each faction */
-  supplyAllies: 'supplied' | 'low' | 'cut_off';
-  supplyAxis: 'supplied' | 'low' | 'cut_off';
-  /** Fog of war per faction */
-  visibleAllies: boolean;
-  exploredAllies: boolean;
-  visibleAxis: boolean;
-  exploredAxis: boolean;
-  /** Temporary recon reveal turns remaining */
+  visibleToPlayer: boolean;
+  exploredByPlayer: boolean;
   reconRevealTurns: number;
-  /** Fortification / trench level 0-2 */
-  fortification: number;
+}
+
+export type GeneralSkill =
+  | 'panzer_leader'
+  | 'blitzkrieg'
+  | 'artillery_barrage'
+  | 'infantry_leader'
+  | 'tide_of_iron'
+  | 'air_commander'
+  | 'fleet_commander';
+
+export interface General {
+  id: string;
+  name: string;
+  nation: NationId;
+  rank: string;
+  infantryStars: number; // 0..5
+  armorStars: number;
+  artilleryStars: number;
+  airStars: number;
+  navalStars: number;
+  marchStars: number;
+  skill: GeneralSkill;
+  skillDesc: string;
+  costMoney: number;
+  assignedUnitId: string | null;
+  color: string;
 }
 
 export interface UnitTemplate {
   type: UnitType;
-  nameAllies: string;
-  nameAxis: string;
+  name: string;
   shortCode: string;
+  category: 'infantry' | 'armor' | 'artillery' | 'naval';
   movementClass: MovementClass;
   isArmored: boolean;
+  isNaval: boolean;
   maxHp: number;
   maxMorale: number;
-  maxAmmo: number;
-  maxFuel: number;
   movePoints: number;
   sightRange: number;
   attackRange: number;
@@ -83,20 +121,18 @@ export interface UnitTemplate {
   hardAttack: number;
   armor: number;
   penetration: number;
-  defense: number;
-  costManpower: number;
-  costMunitions: number;
-  costFuel: number;
+  splashRadius: number; // >0 for rocket artillery
+  costMoney: number;
+  costIndustry: number;
+  costTech: number;
   canCapture: boolean;
-  canBuildBridge: boolean;
-  isSupplySource: boolean;
   description: string;
 }
 
 export interface Unit {
   id: string;
   type: UnitType;
-  faction: Faction;
+  nation: NationId;
   name: string;
   q: number;
   r: number;
@@ -104,94 +140,90 @@ export interface Unit {
   maxHp: number;
   morale: number;
   maxMorale: number;
-  ammo: number;
-  maxAmmo: number;
-  fuel: number;
-  maxFuel: number;
   moveLeft: number;
   maxMove: number;
   hasAttacked: boolean;
-  entrenched: number; // 0, 1, 2
-  xp: number; // 0..300 (veterancy levels 0-3)
-  suppressed: boolean;
-  supplyStatus: 'supplied' | 'low' | 'cut_off';
+  entrenched: number;
+  xp: number;
+  stackSize: number; // 1..3 visual/strength tier
+  generalId: string | null;
+  isEmbarked: boolean;
 }
 
-export interface FactionResources {
-  manpower: number;
-  fuel: number;
-  munitions: number;
-  commandPoints: number;
-  manpowerIncome: number;
-  fuelIncome: number;
-  munitionsIncome: number;
-}
-
-export interface CombatModifiers {
-  terrainDefense: number;
-  entrenchBonus: number;
-  combinedArmsBonus: number;
-  flankingBonus: number;
-  supplyPenalty: number;
-  moraleModifier: number;
-  armorRatio: number;
-  weatherModifier: number;
-  veterancyBonus: number;
-  isCounterFireBlocked: boolean;
+export interface NationState {
+  id: NationId;
+  name: string;
+  shortName: string;
+  faction: Faction;
+  color: string;
+  borderColor: string;
+  flagEmoji: string;
+  money: number;
+  industry: number;
+  tech: number;
+  moneyIncome: number;
+  industryIncome: number;
+  techIncome: number;
+  techLevels: Record<TechCategory, number>; // 0..5
+  defeated: boolean;
 }
 
 export interface CombatPreview {
   attackerId: string;
-  defenderId: string;
+  defenderId: string | null;
+  targetCityName?: string;
   expectedAttackerLoss: number;
   expectedDefenderLoss: number;
-  expectedDefenderMoraleLoss: number;
-  canRetreat: boolean;
-  modifiers: CombatModifiers;
+  expectedCityDamage: number;
+  isCounterFireBlocked: boolean;
   summaryNotes: string[];
 }
 
 export interface CombatLogEntry {
   turn: number;
-  faction: Faction | 'system';
+  nation: NationId | 'system';
   message: string;
-  type: 'combat' | 'capture' | 'supply' | 'doctrine' | 'system';
+  type: 'combat' | 'capture' | 'air' | 'tech' | 'diplomacy' | 'system';
 }
 
 export interface ScenarioConfig {
   id: string;
   title: string;
+  year: number;
   subtitle: string;
-  date: string;
   description: string;
   width: number;
   height: number;
   maxTurns: number;
-  playerFaction: Faction;
-  defaultWeather: WeatherType;
-  vpTarget: number;
+  playableNations: NationId[];
 }
 
 export interface GameState {
   scenarioId: string;
   scenarioTitle: string;
+  year: number;
   turn: number;
   maxTurns: number;
-  activeFaction: Faction;
-  playerFaction: Faction;
+  playerNation: NationId;
+  activeNation: NationId;
+  turnOrder: NationId[];
   weather: WeatherType;
   width: number;
   height: number;
   tiles: HexTile[];
   units: Unit[];
-  resources: Record<Faction, FactionResources>;
-  vpTarget: number;
+  nations: Record<NationId, NationState>;
+  generals: Record<string, General>;
   selectedUnitId: string | null;
   selectedHex: HexCoord | null;
-  activeDoctrine: DoctrineType | null;
-  showSupplyOverlay: boolean;
+  activeAirMission: {
+    sourceCityQ: number;
+    sourceCityR: number;
+    type: AirStrikeType;
+    range: number;
+  } | null;
   enableFogOfWar: boolean;
-  winner: Faction | 'draw' | null;
+  winner: Faction | null;
   winReason: string | null;
   logs: CombatLogEntry[];
 }

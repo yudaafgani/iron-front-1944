@@ -1,392 +1,393 @@
-import type { Faction, HexTile, ScenarioConfig, TerrainType, Unit, UnitType } from '../types/game';
+import type {
+  CityData,
+  HexTile,
+  NationId,
+  NationState,
+  ScenarioConfig,
+  TerrainType,
+  Unit,
+  UnitType,
+} from '../types/game';
+import { NATIONS_META } from './nations';
 import { UNIT_TEMPLATES } from './units';
 
 export interface ScenarioDefinition {
   config: ScenarioConfig;
-  build: () => {
+  build: (playerNation: NationId) => {
     tiles: HexTile[];
     units: Unit[];
-    initialResources: Record<Faction, { manpower: number; fuel: number; munitions: number; commandPoints: number }>;
+    nations: Record<NationId, NationState>;
+    turnOrder: NationId[];
   };
 }
 
 let unitSeq = 1;
-export function createUnit(type: UnitType, faction: Faction, q: number, r: number, customName?: string): Unit {
+export function createWC3Unit(
+  type: UnitType,
+  nation: NationId,
+  q: number,
+  r: number,
+  stackSize: number = 1,
+  generalId: string | null = null
+): Unit {
   const tpl = UNIT_TEMPLATES[type];
+  const hpMult = 1 + (stackSize - 1) * 0.25;
+  const maxHp = Math.round(tpl.maxHp * hpMult);
   return {
-    id: `u_${unitSeq++}_${type}_${faction}`,
+    id: `u_${unitSeq++}_${type}_${nation}`,
     type,
-    faction,
-    name: customName || (faction === 'allies' ? tpl.nameAllies : tpl.nameAxis),
+    nation,
+    name: `${NATIONS_META[nation].shortName} ${tpl.name}`,
     q,
     r,
-    hp: tpl.maxHp,
-    maxHp: tpl.maxHp,
+    hp: maxHp,
+    maxHp,
     morale: tpl.maxMorale,
     maxMorale: tpl.maxMorale,
-    ammo: tpl.maxAmmo,
-    maxAmmo: tpl.maxAmmo,
-    fuel: tpl.maxFuel,
-    maxFuel: tpl.maxFuel,
     moveLeft: tpl.movePoints,
     maxMove: tpl.movePoints,
     hasAttacked: false,
     entrenched: 0,
     xp: 0,
-    suppressed: false,
-    supplyStatus: 'supplied',
+    stackSize,
+    generalId,
+    isEmbarked: false,
   };
 }
 
-function makeGrid(width: number, height: number, defaultTerrain: TerrainType = 'plains'): HexTile[] {
+function makeEuropeMap(width: number, height: number): HexTile[] {
   const tiles: HexTile[] = [];
   for (let r = 0; r < height; r++) {
     for (let q = 0; q < width; q++) {
       tiles.push({
         q,
         r,
-        terrain: defaultTerrain,
-        owner: null,
-        isVictoryPoint: false,
-        isSupplyHub: false,
-        isFactory: false,
+        terrain: 'plains',
+        nation: null,
         elevation: 0,
-        supplyAllies: 'cut_off',
-        supplyAxis: 'cut_off',
-        visibleAllies: false,
-        exploredAllies: false,
-        visibleAxis: false,
-        exploredAxis: false,
+        visibleToPlayer: false,
+        exploredByPlayer: false,
         reconRevealTurns: 0,
-        fortification: 0,
       });
     }
   }
+
+  const set = (q: number, r: number, terrain: TerrainType, nation: NationId | null = null, city?: Partial<CityData>) => {
+    if (q < 0 || q >= width || r < 0 || r >= height) return;
+    const t = tiles[r * width + q];
+    t.terrain = terrain;
+    if (nation) t.nation = nation;
+    if (terrain === 'hills') t.elevation = 1;
+    if (city) {
+      const lvl = city.level || 2;
+      const maxHp = lvl * 90 + (city.isCapital ? 80 : 0);
+      t.city = {
+        name: city.name || 'City',
+        level: lvl,
+        hp: maxHp,
+        maxHp,
+        isCapital: !!city.isCapital,
+        hasFactory: !!city.hasFactory,
+        hasAirport: !!city.hasAirport,
+        hasTechLab: !!city.hasTechLab,
+        hasMarket: !!city.hasMarket,
+        aaLevel: city.aaLevel || 0,
+      };
+    }
+  };
+
+  // Paint Sea: Atlantic (west cols 0..3), North Sea (top rows 0..3), Mediterranean (rows 13..16)
+  for (let r = 0; r < height; r++) {
+    for (let q = 0; q < width; q++) {
+      if (q <= 2) set(q, r, 'sea');
+      if (r <= 1 && q <= 18) set(q, r, 'sea');
+      // English Channel
+      if (r === 5 && q >= 3 && q <= 8) set(q, r, 'sea');
+      if (r === 4 && q >= 3 && q <= 7) set(q, r, 'sea');
+      // Mediterranean Sea
+      if (r >= 13 && r <= 15 && q >= 5 && q <= 23) set(q, r, 'sea');
+      if (r === 16 && q >= 12 && q <= 24) set(q, r, 'sea');
+    }
+  }
+
+  // Great Britain (cols 3..6, rows 2..4)
+  const ukHexes: [number, number][] = [
+    [4, 2], [5, 2], [4, 3], [5, 3], [6, 3], [3, 4], [4, 4],
+  ];
+  ukHexes.forEach(([q, r]) => set(q, r, 'plains', 'uk'));
+  set(5, 3, 'urban', 'uk', { name: 'London', level: 4, isCapital: true, hasFactory: true, hasAirport: true, hasTechLab: true, hasMarket: true, aaLevel: 1 });
+  set(4, 2, 'urban', 'uk', { name: 'Birmingham', level: 2, hasFactory: true });
+  set(3, 4, 'port', 'uk', { name: 'Plymouth', level: 2, hasFactory: true });
+
+  // Spain (cols 3..6, rows 9..13)
+  for (let r = 9; r <= 13; r++) {
+    for (let q = 3; q <= 6; q++) {
+      set(q, r, r === 10 || r === 11 ? 'hills' : 'plains', 'spain');
+    }
+  }
+  set(4, 11, 'urban', 'spain', { name: 'Madrid', level: 3, isCapital: true, hasFactory: true, hasMarket: true });
+
+  // France (cols 6..10, rows 6..11)
+  for (let r = 6; r <= 11; r++) {
+    for (let q = 6; q <= 10; q++) {
+      set(q, r, r === 9 && q >= 9 ? 'hills' : 'plains', 'france');
+    }
+  }
+  set(7, 7, 'urban', 'france', { name: 'Paris', level: 4, isCapital: true, hasFactory: true, hasAirport: true, hasMarket: true, aaLevel: 1 });
+  set(6, 9, 'urban', 'france', { name: 'Bordeaux', level: 2, hasFactory: true });
+  set(8, 10, 'urban', 'france', { name: 'Lyon', level: 2, hasFactory: true, hasTechLab: true });
+  set(8, 12, 'port', 'france', { name: 'Marseille', level: 2, hasAirport: true });
+
+  // Germany (cols 11..15, rows 4..9)
+  for (let r = 4; r <= 9; r++) {
+    for (let q = 11; q <= 15; q++) {
+      set(q, r, r === 8 ? 'forest' : 'plains', 'germany');
+    }
+  }
+  set(13, 5, 'urban', 'germany', { name: 'Berlin', level: 4, isCapital: true, hasFactory: true, hasAirport: true, hasTechLab: true, hasMarket: true, aaLevel: 1 });
+  set(11, 4, 'port', 'germany', { name: 'Hamburg', level: 3, hasFactory: true, hasAirport: true });
+  set(11, 7, 'urban', 'germany', { name: 'Cologne', level: 3, hasFactory: true });
+  set(13, 9, 'urban', 'germany', { name: 'Munich', level: 3, hasFactory: true, hasTechLab: true });
+
+  // Italy (cols 11..14, rows 10..14)
+  const itaHexes: [number, number][] = [
+    [11, 10], [12, 10], [13, 10], [11, 11], [12, 11], [12, 12], [13, 12], [13, 13], [14, 13],
+  ];
+  itaHexes.forEach(([q, r]) => set(q, r, r === 10 ? 'hills' : 'plains', 'italy'));
+  set(12, 10, 'urban', 'italy', { name: 'Milan', level: 3, hasFactory: true });
+  set(12, 12, 'urban', 'italy', { name: 'Rome', level: 4, isCapital: true, hasFactory: true, hasAirport: true, hasMarket: true });
+  set(13, 13, 'port', 'italy', { name: 'Naples', level: 2, hasAirport: true });
+
+  // Poland (cols 16..19, rows 5..8)
+  for (let r = 5; r <= 8; r++) {
+    for (let q = 16; q <= 19; q++) {
+      set(q, r, q === 17 && r === 7 ? 'forest' : 'plains', 'poland');
+    }
+  }
+  set(17, 6, 'urban', 'poland', { name: 'Warsaw', level: 3, isCapital: true, hasFactory: true, hasAirport: true });
+  set(17, 8, 'urban', 'poland', { name: 'Krakow', level: 2, hasFactory: true });
+
+  // USSR (cols 20..29, rows 2..12)
+  for (let r = 2; r <= 12; r++) {
+    for (let q = 20; q <= 29; q++) {
+      let terr: TerrainType = 'plains';
+      if ((q + r) % 7 === 0) terr = 'forest';
+      if (q === 21 && r >= 6 && r <= 8) terr = 'mud';
+      set(q, r, terr, 'ussr');
+    }
+  }
+  set(22, 3, 'port', 'ussr', { name: 'Leningrad', level: 3, hasFactory: true, hasAirport: true });
+  set(21, 6, 'urban', 'ussr', { name: 'Minsk', level: 2, hasFactory: true });
+  set(22, 9, 'urban', 'ussr', { name: 'Kiev', level: 3, hasFactory: true, hasAirport: true });
+  set(26, 5, 'urban', 'ussr', { name: 'Moscow', level: 4, isCapital: true, hasFactory: true, hasAirport: true, hasTechLab: true, hasMarket: true, aaLevel: 2 });
+  set(27, 10, 'urban', 'ussr', { name: 'Stalingrad', level: 3, hasFactory: true, hasAirport: true });
+  tiles[11 * width + 28].isOilField = true; // Caucasus Oil
+
+  // North Africa (rows 16..19)
+  for (let r = 16; r <= 19; r++) {
+    for (let q = 4; q <= 29; q++) {
+      if (q <= 10) set(q, r, 'desert', 'france');
+      else if (q <= 18) set(q, r, 'desert', 'italy');
+      else set(q, r, 'desert', 'uk');
+    }
+  }
+  set(6, 17, 'port', 'france', { name: 'Algiers', level: 2, hasAirport: true });
+  set(13, 17, 'port', 'italy', { name: 'Tripoli', level: 2, hasFactory: true, hasAirport: true });
+  set(17, 17, 'urban', 'italy', { name: 'Tobruk', level: 2 });
+  set(22, 17, 'port', 'uk', { name: 'Alexandria', level: 3, hasFactory: true, hasAirport: true });
+  set(24, 18, 'urban', 'uk', { name: 'Cairo', level: 3, hasFactory: true, hasMarket: true });
+
+  // Rivers
+  [[10, 6], [10, 7], [10, 8], [15, 5], [15, 6], [24, 8], [24, 9], [25, 10]].forEach(([q, r]) => {
+    if (tiles[r * width + q].terrain === 'plains') {
+      tiles[r * width + q].terrain = 'river';
+    }
+  });
+  set(10, 7, 'bridge');
+  set(15, 6, 'bridge');
+
   return tiles;
 }
 
-function setTile(
-  tiles: HexTile[],
-  width: number,
-  q: number,
-  r: number,
-  patch: Partial<HexTile>
-) {
-  if (q < 0 || q >= width || r < 0) return;
-  const idx = r * width + q;
-  if (idx >= 0 && idx < tiles.length) {
-    Object.assign(tiles[idx], patch);
-    if (patch.terrain === 'hills') tiles[idx].elevation = 1;
-  }
+function buildInitialNations(): Record<NationId, NationState> {
+  const res = {} as Record<NationId, NationState>;
+  (Object.keys(NATIONS_META) as NationId[]).forEach((id) => {
+    const m = NATIONS_META[id];
+    res[id] = {
+      id,
+      name: m.name,
+      shortName: m.shortName,
+      faction: m.defaultFaction,
+      color: m.color,
+      borderColor: m.borderColor,
+      flagEmoji: m.flagEmoji,
+      money: id === 'germany' || id === 'ussr' || id === 'uk' ? 350 : 250,
+      industry: id === 'germany' || id === 'ussr' ? 160 : 110,
+      tech: 45,
+      moneyIncome: 0,
+      industryIncome: 0,
+      techIncome: 0,
+      techLevels: {
+        infantry: 1,
+        armor: 1,
+        artillery: 1,
+        air: 1,
+        naval: 1,
+        economy: 1,
+      },
+      defeated: false,
+    };
+  });
+  return res;
 }
 
-function paintLine(
-  tiles: HexTile[],
-  width: number,
-  coords: [number, number][],
-  patch: Partial<HexTile>
-) {
-  for (const [q, r] of coords) {
-    setTile(tiles, width, q, r, patch);
-  }
-}
-
-export const SCENARIOS: ScenarioDefinition[] = [
+export const CONQUEST_SCENARIOS: ScenarioDefinition[] = [
   {
     config: {
-      id: 'normandy_1944',
-      title: 'Operation Overlord: Caen Breakout',
-      subtitle: 'Normandy, France — June 1944',
-      date: 'June 12, 1944',
+      id: 'conquest_1939',
+      title: '1939: Storm Over Europe',
+      year: 1939,
+      subtitle: 'Europe & North Africa Conquest',
       description:
-        'Allied forces have secured the beaches and must push inland across the Orne River, break through German bocage defenses, and capture Caen and Falaise.',
-      width: 24,
-      height: 16,
-      maxTurns: 20,
-      playerFaction: 'allies',
-      defaultWeather: 'clear',
-      vpTarget: 5,
+        'September 1939. Command any major power in the European and Mediterranean theater. Build cities, assign Generals, launch Air Strikes, and conquer Europe!',
+      width: 30,
+      height: 20,
+      maxTurns: 45,
+      playableNations: ['germany', 'ussr', 'uk', 'france', 'italy', 'poland'],
     },
     build: () => {
       unitSeq = 1;
-      const W = 24;
-      const H = 16;
-      const tiles = makeGrid(W, H, 'plains');
+      const tiles = makeEuropeMap(30, 20);
+      const nations = buildInitialNations();
+      nations.germany.money = 420;
+      nations.germany.industry = 200;
 
-      // Northern coastline (sea + beach)
-      for (let q = 0; q < W; q++) {
-        setTile(tiles, W, q, 0, { terrain: 'sea' });
-        setTile(tiles, W, q, 1, { terrain: 'beach', owner: 'allies' });
-      }
-      // Port / Beachhead Supply Hubs
-      setTile(tiles, W, 3, 1, { terrain: 'urban', owner: 'allies', isSupplyHub: true, isFactory: true, isVictoryPoint: true, name: 'Arromanches Mulberry' });
-      setTile(tiles, W, 11, 1, { terrain: 'urban', owner: 'allies', isSupplyHub: true, isFactory: true, name: 'Sword Beach HQ' });
-      setTile(tiles, W, 19, 1, { terrain: 'beach', owner: 'allies' });
-
-      // Orne River running diagonally/across
-      const riverCoords: [number, number][] = [
-        [0, 7], [1, 7], [2, 7], [3, 6], [4, 6], [5, 6], [6, 6], [7, 7],
-        [8, 7], [9, 7], [10, 8], [11, 8], [12, 8], [13, 7], [14, 7], [15, 7],
-        [16, 6], [17, 6], [18, 5], [19, 5], [20, 5], [21, 4], [22, 4], [23, 4],
-      ];
-      paintLine(tiles, W, riverCoords, { terrain: 'river' });
-
-      // Bridges over Orne
-      setTile(tiles, W, 5, 6, { terrain: 'bridge', name: 'Pegasus Bridge West' });
-      setTile(tiles, W, 12, 8, { terrain: 'bridge', name: 'Pegasus Bridge' });
-      setTile(tiles, W, 18, 5, { terrain: 'bridge', name: 'Ranville Crossing' });
-
-      // Roads
-      paintLine(tiles, W, [
-        [3, 2], [3, 3], [4, 4], [5, 5], [5, 7], [5, 8], [5, 9], [5, 10], [5, 11], [6, 12],
-        [11, 2], [11, 3], [11, 4], [11, 5], [12, 6], [12, 7], [12, 9], [12, 10], [12, 11], [12, 12], [12, 13],
-        [6, 10], [7, 10], [8, 10], [9, 10], [10, 10], [11, 10], [13, 10], [14, 10], [15, 10], [16, 10], [17, 10], [18, 10],
-        [18, 6], [18, 7], [18, 8], [18, 9],
-      ], { terrain: 'road' });
-
-      // Bocage Forests
-      paintLine(tiles, W, [
-        [1, 4], [2, 4], [2, 5], [4, 3], [6, 4], [7, 4], [8, 5], [9, 5],
-        [14, 4], [15, 4], [16, 4], [1, 9], [2, 9], [2, 10], [3, 11],
-        [8, 11], [9, 11], [10, 12], [15, 9], [16, 8], [20, 8], [21, 8], [21, 9],
-      ], { terrain: 'forest' });
-
-      // Hills / Ridges
-      paintLine(tiles, W, [
-        [7, 12], [8, 12], [9, 13], [14, 12], [15, 12], [16, 12], [17, 13], [20, 11], [21, 12],
-      ], { terrain: 'hills' });
-
-      // Mud near riverbanks
-      paintLine(tiles, W, [[6, 7], [9, 8], [14, 8], [19, 6]], { terrain: 'mud' });
-
-      // Key Cities / Victory Points
-      setTile(tiles, W, 5, 10, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, isFactory: true, fortification: 1, name: 'Bayeux' });
-      setTile(tiles, W, 12, 10, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, isFactory: true, fortification: 2, name: 'Caen' });
-      setTile(tiles, W, 18, 10, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, fortification: 1, name: 'Troarn' });
-      setTile(tiles, W, 12, 14, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, isFactory: true, fortification: 1, name: 'Falaise' });
-      setTile(tiles, W, 4, 14, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, name: 'Villers-Bocage' });
-      setTile(tiles, W, 20, 14, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, name: 'Argentan' });
-
-      // Allied Starting Forces
       const units: Unit[] = [
-        createUnit('infantry', 'allies', 3, 2, '1st US Infantry'),
-        createUnit('infantry', 'allies', 5, 3, '50th Northumbrian'),
-        createUnit('engineer', 'allies', 4, 4, '6th Airborne Eng.'),
-        createUnit('medium_tank', 'allies', 3, 3, '741st Tank Bn (Sherman)'),
-        createUnit('medium_tank', 'allies', 10, 3, '13th/18th Hussars'),
-        createUnit('recon', 'allies', 7, 3, '2nd Household Cav.'),
-        createUnit('artillery', 'allies', 4, 2, '7th Field Artillery'),
-        createUnit('infantry', 'allies', 11, 3, '3rd British Div.'),
-        createUnit('paratrooper', 'allies', 13, 4, '6th Airborne Paras'),
-        createUnit('anti_tank', 'allies', 11, 4, '20th Anti-Tank Regt'),
-        createUnit('supply_truck', 'allies', 6, 2, 'Red Ball Express'),
-        createUnit('anti_air', 'allies', 9, 2, '40mm Bofors AA'),
+        // Germany
+        createWC3Unit('heavy_tank', 'germany', 14, 6, 2, 'gen_guderian'),
+        createWC3Unit('medium_tank', 'germany', 14, 7, 2, 'gen_rommel'),
+        createWC3Unit('infantry', 'germany', 12, 6, 3),
+        createWC3Unit('motorized_inf', 'germany', 11, 6, 2),
+        createWC3Unit('field_artillery', 'germany', 14, 5, 2),
+        createWC3Unit('cruiser', 'germany', 11, 3, 1),
 
-        // Axis Defenders
-        createUnit('infantry', 'axis', 5, 7, '352. Volksgrenadier'),
-        createUnit('anti_tank', 'axis', 6, 8, 'Pak 40 Ambush'),
-        createUnit('infantry', 'axis', 12, 9, '21. Panzer Grenadiers'),
-        createUnit('medium_tank', 'axis', 11, 10, '21. Panzer Regt'),
-        createUnit('heavy_tank', 'axis', 13, 11, 's.SS-Pz.Abt 101 (Tiger)'),
-        createUnit('artillery', 'axis', 12, 12, '155. Artillerie Regt'),
-        createUnit('infantry', 'axis', 18, 7, '711. Infanterie'),
-        createUnit('recon', 'axis', 16, 8, 'Aufklärungs-Abt 21'),
-        createUnit('anti_air', 'axis', 13, 10, '8.8cm Flak 36'),
-        createUnit('infantry', 'axis', 5, 11, 'Lehr Panzergrenadier'),
-        createUnit('medium_tank', 'axis', 4, 13, 'Panzer-Lehr Regt'),
-        createUnit('supply_truck', 'axis', 12, 13, 'Nachschub Kolonne'),
+        // Poland
+        createWC3Unit('infantry', 'poland', 16, 6, 3, 'gen_sikorski'),
+        createWC3Unit('armored_car', 'poland', 16, 7, 2),
+        createWC3Unit('field_artillery', 'poland', 18, 6, 1),
+
+        // France
+        createWC3Unit('infantry', 'france', 9, 7, 3),
+        createWC3Unit('medium_tank', 'france', 9, 8, 2, 'gen_degaulle'),
+        createWC3Unit('field_artillery', 'france', 8, 7, 2),
+        createWC3Unit('cruiser', 'france', 8, 13, 1),
+
+        // UK
+        createWC3Unit('infantry', 'uk', 5, 4, 2, 'gen_montgomery'),
+        createWC3Unit('battleship', 'uk', 4, 5, 1),
+        createWC3Unit('destroyer', 'uk', 6, 5, 2),
+        createWC3Unit('medium_tank', 'uk', 21, 17, 2),
+        createWC3Unit('infantry', 'uk', 23, 17, 2),
+
+        // Italy
+        createWC3Unit('infantry', 'italy', 12, 11, 2, 'gen_messe'),
+        createWC3Unit('medium_tank', 'italy', 14, 17, 2),
+        createWC3Unit('cruiser', 'italy', 12, 14, 1),
+
+        // USSR
+        createWC3Unit('heavy_tank', 'ussr', 25, 6, 2, 'gen_zhukov'),
+        createWC3Unit('medium_tank', 'ussr', 21, 7, 2, 'gen_konev'),
+        createWC3Unit('infantry', 'ussr', 21, 5, 3),
+        createWC3Unit('infantry', 'ussr', 22, 8, 3),
+        createWC3Unit('rocket_artillery', 'ussr', 24, 6, 2),
+        createWC3Unit('battleship', 'ussr', 21, 2, 1),
       ];
-
-      // Give entrenched bonus to initial Axis defenders in cities
-      for (const u of units) {
-        if (u.faction === 'axis' && (u.type === 'infantry' || u.type === 'anti_tank')) {
-          u.entrenched = 1;
-        }
-      }
 
       return {
         tiles,
         units,
-        initialResources: {
-          allies: { manpower: 320, fuel: 260, munitions: 280, commandPoints: 8 },
-          axis: { manpower: 260, fuel: 200, munitions: 240, commandPoints: 7 },
-        },
+        nations,
+        turnOrder: ['germany', 'ussr', 'uk', 'france', 'italy', 'poland', 'spain'],
       };
     },
   },
-
   {
     config: {
-      id: 'kursk_1943',
-      title: 'Operation Citadel: Kursk Salient',
-      subtitle: 'Eastern Front — July 1943',
-      date: 'July 12, 1943',
+      id: 'conquest_1943',
+      title: '1943: Turning Point',
+      year: 1943,
+      subtitle: 'Total War Across Europe & Africa',
       description:
-        'The largest tank battle in history. Axis armored spearheads clash against deeply entrenched Allied defenses across the Russian steppe.',
-      width: 24,
-      height: 16,
-      maxTurns: 22,
-      playerFaction: 'allies',
-      defaultWeather: 'clear',
-      vpTarget: 5,
+        '1943. Axis forces control France, Poland, and Western Russia. USA & UK prepare the Western liberation while the Red Army launches massive counter-offensives.',
+      width: 30,
+      height: 20,
+      maxTurns: 45,
+      playableNations: ['ussr', 'usa', 'uk', 'germany', 'italy'],
     },
     build: () => {
       unitSeq = 1;
-      const W = 24;
-      const H = 16;
-      const tiles = makeGrid(W, H, 'plains');
+      const tiles = makeEuropeMap(30, 20);
+      const nations = buildInitialNations();
 
-      // Roads
-      paintLine(tiles, W, [
-        [2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 8], [8, 8], [9, 8], [10, 8],
-        [11, 8], [12, 8], [13, 8], [14, 8], [15, 8], [16, 8], [17, 8], [18, 8], [19, 8], [20, 8], [21, 8],
-        [11, 2], [11, 3], [11, 4], [11, 5], [11, 6], [11, 7], [11, 9], [11, 10], [11, 11], [11, 12], [11, 13],
-      ], { terrain: 'road' });
+      // Axis occupies France, Poland, and Minsk/Kiev in 1943
+      for (const t of tiles) {
+        if (t.nation === 'france' && t.r <= 12) t.nation = 'germany';
+        if (t.nation === 'poland') t.nation = 'germany';
+        if (t.q >= 20 && t.q <= 23 && t.r >= 5 && t.r <= 10) t.nation = 'germany';
+      }
+      // USA landing force in Morocco/Atlantic & UK
+      tiles[17 * 30 + 6].nation = 'usa';
+      tiles[17 * 30 + 5].nation = 'usa';
+      tiles[17 * 30 + 6].city!.name = 'Algiers (US HQ)';
 
-      // Psel River
-      paintLine(tiles, W, [
-        [8, 0], [8, 1], [9, 2], [9, 3], [9, 4], [10, 5], [10, 6], [10, 7], [10, 9], [10, 10], [11, 11], [11, 12], [12, 13], [12, 14], [12, 15],
-      ], { terrain: 'river' });
-      setTile(tiles, W, 10, 8, { terrain: 'bridge', name: 'Prokhorovka Bridge' });
-      setTile(tiles, W, 9, 3, { terrain: 'bridge', name: 'Oboyan Crossing' });
-
-      // Hills & Forests
-      paintLine(tiles, W, [
-        [6, 4], [7, 4], [7, 5], [14, 4], [15, 5], [15, 6], [16, 11], [17, 11], [17, 12],
-      ], { terrain: 'hills' });
-      paintLine(tiles, W, [
-        [4, 2], [5, 2], [5, 3], [13, 12], [14, 13], [18, 3], [19, 4], [4, 12], [5, 13],
-      ], { terrain: 'forest' });
-
-      // Victory Points & Hubs
-      setTile(tiles, W, 2, 8, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, isFactory: true, name: 'Belgorod HQ' });
-      setTile(tiles, W, 5, 4, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, name: 'Tomarovka' });
-      setTile(tiles, W, 11, 8, { terrain: 'urban', owner: 'allies', isVictoryPoint: true, isSupplyHub: true, fortification: 2, name: 'Prokhorovka' });
-      setTile(tiles, W, 12, 3, { terrain: 'urban', owner: 'allies', isVictoryPoint: true, isSupplyHub: true, fortification: 1, name: 'Oboyan' });
-      setTile(tiles, W, 18, 8, { terrain: 'urban', owner: 'allies', isVictoryPoint: true, isSupplyHub: true, isFactory: true, fortification: 1, name: 'Kursk Central' });
-      setTile(tiles, W, 17, 13, { terrain: 'urban', owner: 'allies', isVictoryPoint: true, isSupplyHub: true, name: 'Stary Oskol' });
+      nations.poland.defeated = true;
+      nations.france.defeated = true;
+      nations.usa.money = 450;
+      nations.usa.industry = 220;
+      nations.ussr.money = 440;
+      nations.ussr.industry = 220;
+      nations.germany.money = 460;
+      nations.germany.industry = 230;
 
       const units: Unit[] = [
-        // Allied (Soviet) Defenders
-        createUnit('infantry', 'allies', 11, 7, '95th Guards Rifle'),
-        createUnit('infantry', 'allies', 11, 9, '52nd Guards Rifle'),
-        createUnit('anti_tank', 'allies', 12, 8, '57mm AT Battery'),
-        createUnit('medium_tank', 'allies', 13, 7, '181st Tank Brigade'),
-        createUnit('medium_tank', 'allies', 13, 9, '29th Tank Corps'),
-        createUnit('heavy_tank', 'allies', 14, 8, '5th Guards Heavy Tank'),
-        createUnit('artillery', 'allies', 15, 8, 'Katyusha Battery'),
-        createUnit('engineer', 'allies', 11, 5, '42nd Sapper Bn'),
-        createUnit('recon', 'allies', 11, 4, '3rd Guards Recon'),
-        createUnit('supply_truck', 'allies', 16, 8, 'Front Supply Column'),
+        // Germany
+        createWC3Unit('heavy_tank', 'germany', 23, 6, 3, 'gen_manstein'),
+        createWC3Unit('heavy_tank', 'germany', 23, 9, 2, 'gen_guderian'),
+        createWC3Unit('medium_tank', 'germany', 8, 7, 2, 'gen_rommel'),
+        createWC3Unit('infantry', 'germany', 7, 6, 3),
+        createWC3Unit('rocket_artillery', 'germany', 22, 7, 2),
+        createWC3Unit('field_artillery', 'germany', 13, 6, 2),
 
-        // Axis Spearhead
-        createUnit('heavy_tank', 'axis', 7, 8, 'LSSAH Tiger Company'),
-        createUnit('heavy_tank', 'axis', 7, 7, 'Das Reich Tiger'),
-        createUnit('medium_tank', 'axis', 6, 9, '3. Panzer Regt'),
-        createUnit('medium_tank', 'axis', 6, 6, 'Totenkopf Panzer'),
-        createUnit('infantry', 'axis', 5, 8, '1. SS-Panzergrenadier'),
-        createUnit('infantry', 'axis', 7, 4, 'Großdeutschland'),
-        createUnit('artillery', 'axis', 4, 8, 'Hummel Self-Propelled'),
-        createUnit('anti_air', 'axis', 5, 7, '8.8cm Flak 36'),
-        createUnit('engineer', 'axis', 8, 9, 'Panzer-Pioniere'),
-        createUnit('recon', 'axis', 8, 4, 'Aufklärungs-Abt 1'),
-        createUnit('supply_truck', 'axis', 3, 8, 'Versorgung Kolonne'),
-      ];
+        // USSR
+        createWC3Unit('heavy_tank', 'ussr', 26, 6, 3, 'gen_zhukov'),
+        createWC3Unit('medium_tank', 'ussr', 26, 9, 3, 'gen_konev'),
+        createWC3Unit('rocket_artillery', 'ussr', 27, 9, 2),
+        createWC3Unit('infantry', 'ussr', 25, 5, 3),
+        createWC3Unit('commando', 'ussr', 25, 10, 2),
 
-      for (const u of units) {
-        if (u.faction === 'allies' && (u.type === 'infantry' || u.type === 'anti_tank')) {
-          u.entrenched = 2;
-        }
-      }
+        // USA
+        createWC3Unit('heavy_tank', 'usa', 7, 17, 2, 'gen_patton'),
+        createWC3Unit('infantry', 'usa', 5, 17, 3, 'gen_eisenhower'),
+        createWC3Unit('carrier', 'usa', 2, 7, 1),
+        createWC3Unit('battleship', 'usa', 2, 6, 1),
+        createWC3Unit('medium_tank', 'usa', 3, 4, 2),
 
-      return {
-        tiles,
-        units,
-        initialResources: {
-          allies: { manpower: 340, fuel: 240, munitions: 300, commandPoints: 8 },
-          axis: { manpower: 280, fuel: 280, munitions: 280, commandPoints: 8 },
-        },
-      };
-    },
-  },
+        // UK
+        createWC3Unit('medium_tank', 'uk', 19, 17, 2, 'gen_montgomery'),
+        createWC3Unit('commando', 'uk', 5, 4, 2),
+        createWC3Unit('battleship', 'uk', 4, 5, 1),
+        createWC3Unit('cruiser', 'uk', 21, 15, 1),
 
-  {
-    config: {
-      id: 'el_alamein_1942',
-      title: 'Second Battle of El Alamein',
-      subtitle: 'North Africa — October 1942',
-      date: 'October 24, 1942',
-      description:
-        'Desert warfare across open plains and rocky ridges. Fuel and supply lines are everything—cut off Axis armor to win the desert.',
-      width: 24,
-      height: 16,
-      maxTurns: 20,
-      playerFaction: 'allies',
-      defaultWeather: 'clear',
-      vpTarget: 4,
-    },
-    build: () => {
-      unitSeq = 1;
-      const W = 24;
-      const H = 16;
-      const tiles = makeGrid(W, H, 'beach');
-
-      // Mediterranean Sea in North
-      for (let q = 0; q < W; q++) {
-        setTile(tiles, W, q, 0, { terrain: 'sea' });
-        setTile(tiles, W, q, 1, { terrain: 'sea' });
-      }
-      // Coastal Highway
-      for (let q = 0; q < W; q++) {
-        setTile(tiles, W, q, 3, { terrain: 'road' });
-      }
-      // Desert Ridges (Hills)
-      paintLine(tiles, W, [
-        [6, 6], [7, 6], [8, 6], [9, 6], [10, 7],
-        [13, 8], [14, 8], [15, 8], [16, 8],
-        [7, 11], [8, 11], [9, 12], [10, 12],
-      ], { terrain: 'hills' });
-
-      // Qattara Depression (Mud/Impassable-ish marsh in South)
-      paintLine(tiles, W, [
-        [3, 14], [4, 14], [5, 14], [6, 14], [7, 14], [8, 14], [9, 14], [10, 14], [11, 14],
-        [12, 14], [13, 14], [14, 14], [15, 14], [16, 14], [17, 14], [18, 14],
-      ], { terrain: 'mud' });
-
-      // Strongpoints
-      setTile(tiles, W, 2, 3, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, isFactory: true, name: 'Sidi Abd el Rahman' });
-      setTile(tiles, W, 9, 3, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, fortification: 2, name: 'Tel el Eisa' });
-      setTile(tiles, W, 11, 8, { terrain: 'urban', owner: 'axis', isVictoryPoint: true, isSupplyHub: true, fortification: 1, name: 'Miteiriya Ridge' });
-      setTile(tiles, W, 17, 3, { terrain: 'urban', owner: 'allies', isVictoryPoint: true, isSupplyHub: true, isFactory: true, name: 'El Alamein Station' });
-      setTile(tiles, W, 20, 7, { terrain: 'urban', owner: 'allies', isVictoryPoint: true, isSupplyHub: true, isFactory: true, name: 'Alam Halfa' });
-
-      const units: Unit[] = [
-        createUnit('medium_tank', 'allies', 16, 4, '9th Armoured Brigade'),
-        createUnit('medium_tank', 'allies', 15, 6, '1st Armoured Div.'),
-        createUnit('infantry', 'allies', 15, 3, '9th Australian Div.'),
-        createUnit('infantry', 'allies', 15, 8, '51st Highland Div.'),
-        createUnit('recon', 'allies', 14, 10, 'Long Range Desert Grp'),
-        createUnit('artillery', 'allies', 18, 5, 'Royal Horse Artillery'),
-        createUnit('anti_tank', 'allies', 16, 8, '6-Pounder AT'),
-        createUnit('supply_truck', 'allies', 19, 3, 'Desert Supply Convoy'),
-
-        createUnit('medium_tank', 'axis', 8, 5, '15. Panzer Division'),
-        createUnit('medium_tank', 'axis', 9, 9, '21. Panzer Division'),
-        createUnit('infantry', 'axis', 9, 4, '164. Leichte Afrika'),
-        createUnit('infantry', 'axis', 11, 7, 'Folgore Paratroopers'),
-        createUnit('anti_tank', 'axis', 10, 6, '8.8cm Pak'),
-        createUnit('artillery', 'axis', 7, 4, 'Afrika Artillerie'),
-        createUnit('recon', 'axis', 10, 11, 'Aufklärungs-Abt 3'),
-        createUnit('supply_truck', 'axis', 4, 3, 'Afrika Nachschub'),
+        // Italy
+        createWC3Unit('infantry', 'italy', 12, 12, 3, 'gen_messe'),
+        createWC3Unit('medium_tank', 'italy', 13, 17, 2),
       ];
 
       return {
         tiles,
         units,
-        initialResources: {
-          allies: { manpower: 300, fuel: 250, munitions: 280, commandPoints: 8 },
-          axis: { manpower: 240, fuel: 160, munitions: 230, commandPoints: 7 },
-        },
+        nations,
+        turnOrder: ['usa', 'uk', 'ussr', 'germany', 'italy', 'spain'],
       };
     },
   },
