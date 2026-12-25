@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Iron Front 1944 — 2D WW2 Grand Tactical Strategy</title>
+    <meta
+      name="description"
+      content="Complex 2D World War II hexagonal grand tactical strategy game featuring supply lines, fog of war, combined arms combat, doctrines, and historical scenarios."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Oswald:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top Command Bar -->
+      <header class="top-bar">
+        <div class="brand-group">
+          <h1 class="brand-title">IRON FRONT 1944</h1>
+          <select id="scenario-select" class="tactical-select" title="Select Historical Operation"></select>
+        </div>
+
+        <div class="status-pills">
+          <div class="stat-pill" id="turn-pill">TURN 1 / 20</div>
+          <div class="stat-pill" id="weather-pill">☀ CLEAR</div>
+          <div class="stat-pill vp-pill" id="vp-pill">VP: 1 / 5</div>
+        </div>
+
+        <div class="resource-bar" id="resource-bar"></div>
+
+        <div class="top-actions">
+          <button id="btn-supply" class="tactical-btn" title="Toggle Supply Network Overlay (S)">Supply [S]</button>
+          <button id="btn-fow" class="tactical-btn active" title="Toggle Fog of War (F)">FoW [F]</button>
+          <button id="btn-mute" class="tactical-btn" title="Toggle Audio">Audio</button>
+          <button id="btn-save" class="tactical-btn" title="Save to Browser">Save</button>
+          <button id="btn-load" class="tactical-btn" title="Load Saved Game">Load</button>
+          <button id="btn-end-turn" class="tactical-btn primary-btn">END TURN</button>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="workspace">
+        <!-- Left Tactical Panel -->
+        <aside class="side-panel left-panel">
+          <section class="panel-block" id="unit-inspector">
+            <div class="panel-header">TACTICAL INSPECTOR</div>
+            <div id="inspector-content" class="panel-body muted-text">
+              Select a unit or sector on the map to inspect terrain, supply, and combat capabilities.
+            </div>
+          </section>
+
+          <section class="panel-block" id="doctrine-panel">
+            <div class="panel-header">COMMAND DOCTRINES</div>
+            <div id="doctrine-list" class="doctrine-list"></div>
+          </section>
+        </aside>
+
+        <!-- Center Map Canvas -->
+        <section class="map-viewport">
+          <canvas id="game-canvas"></canvas>
+          <div id="combat-tooltip" class="combat-tooltip hidden"></div>
+          <div id="doctrine-banner" class="doctrine-banner hidden">
+            <span id="doctrine-banner-text">Select target hex...</span>
+            <button id="btn-cancel-doctrine" class="tactical-btn small-btn">Cancel</button>
+          </div>
+          <div class="map-controls">
+            <button id="btn-zoom-in" class="tactical-btn small-btn">+</button>
+            <button id="btn-zoom-out" class="tactical-btn small-btn">-</button>
+            <button id="btn-center" class="tactical-btn small-btn">Center</button>
+          </div>
+        </section>
+
+        <!-- Right Intelligence Panel -->
+        <aside class="side-panel right-panel">
+          <section class="panel-block">
+            <div class="panel-header">THEATER MINIMAP</div>
+            <div class="minimap-wrap">
+              <canvas id="minimap-canvas" width="240" height="160"></canvas>
+            </div>
+          </section>
+
+          <section class="panel-block log-block">
+            <div class="panel-header">INTELLIGENCE &amp; COMBAT LOG</div>
+            <div id="combat-log" class="combat-log"></div>
+          </section>
+        </aside>
+      </main>
+
+      <!-- Victory / Defeat Modal -->
+      <div id="victory-modal" class="modal-overlay hidden">
+        <div class="modal-card">
+          <h2 id="modal-title">OPERATION COMPLETE</h2>
+          <p id="modal-reason"></p>
+          <div class="modal-actions">
+            <button id="btn-restart" class="tactical-btn primary-btn">Restart Operation</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
