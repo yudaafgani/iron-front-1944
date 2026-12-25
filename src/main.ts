@@ -370,23 +370,18 @@ canvas.addEventListener('mousemove', (e) => {
   }
 });
 
-window.addEventListener('mouseup', (e) => {
-  if (!isDragging) return;
-  isDragging = false;
-  if (dragMoved) return;
-  if (e.target !== canvas) return;
+function handleCanvasTap(clientX: number, clientY: number) {
   if (isAiRunning || engine.state.winner) return;
 
-  const h = renderer.screenToHex(e.clientX, e.clientY);
+  const h = renderer.screenToHex(clientX, clientY);
   const tile = getTile(engine.state, h.q, h.r);
   if (!tile) return;
 
   // 1. Doctrine targeting mode
   if (engine.state.activeDoctrine) {
-    const ok = engine.executeDoctrine(engine.state.activeDoctrine, h);
+    engine.executeDoctrine(engine.state.activeDoctrine, h);
     engine.state.activeDoctrine = null;
-    if (ok) refreshUI();
-    else refreshUI();
+    refreshUI();
     return;
   }
 
@@ -423,6 +418,79 @@ window.addEventListener('mouseup', (e) => {
     engine.state.selectedUnitId = null;
   }
   refreshUI();
+}
+
+window.addEventListener('mouseup', (e) => {
+  if (!isDragging) return;
+  isDragging = false;
+  if (dragMoved) return;
+  if (e.target !== canvas) return;
+  handleCanvasTap(e.clientX, e.clientY);
+});
+
+// Touch support for Android (1-finger pan/tap, 2-finger pinch-to-zoom)
+let touchStartDist = 0;
+let touchStartZoom = 1;
+let lastTouchX = 0;
+let lastTouchY = 0;
+
+canvas.addEventListener(
+  'touchstart',
+  (e) => {
+    if (e.touches.length === 1) {
+      isDragging = true;
+      dragMoved = false;
+      dragStartX = e.touches[0].clientX;
+      dragStartY = e.touches[0].clientY;
+      lastTouchX = dragStartX;
+      lastTouchY = dragStartY;
+      camStartX = renderer.camX;
+      camStartY = renderer.camY;
+    } else if (e.touches.length === 2) {
+      isDragging = false;
+      dragMoved = true;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      touchStartDist = Math.hypot(dx, dy);
+      touchStartZoom = renderer.zoom;
+    }
+  },
+  { passive: true }
+);
+
+canvas.addEventListener(
+  'touchmove',
+  (e) => {
+    e.preventDefault();
+    if (e.touches.length === 1 && isDragging) {
+      const dx = e.touches[0].clientX - dragStartX;
+      const dy = e.touches[0].clientY - dragStartY;
+      lastTouchX = e.touches[0].clientX;
+      lastTouchY = e.touches[0].clientY;
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+        dragMoved = true;
+        renderer.camX = camStartX + dx;
+        renderer.camY = camStartY + dy;
+      }
+    } else if (e.touches.length === 2 && touchStartDist > 0) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const scale = dist / touchStartDist;
+      renderer.zoom = Math.max(0.55, Math.min(1.8, touchStartZoom * scale));
+    }
+  },
+  { passive: false }
+);
+
+canvas.addEventListener('touchend', (e) => {
+  if (e.touches.length === 0) {
+    if (isDragging && !dragMoved) {
+      handleCanvasTap(lastTouchX, lastTouchY);
+    }
+    isDragging = false;
+    touchStartDist = 0;
+  }
 });
 
 canvas.addEventListener('wheel', (e) => {
